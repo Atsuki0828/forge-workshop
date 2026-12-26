@@ -59,7 +59,7 @@ function dividePart(w,id,n,h,kerf=1){
   if(j.b===id)j.b=next
  }
  for(let a of w.axles)if(a.part===id&&dot(n,[a.x,old.mid[1],old.mid[2]])>h)a.part=next
- for(let key of ['T','hard','liquid','cooling']){
+ for(let key of ['T','hard','liquid','cooling','oxide2']){
   let field=p[key];if(!field)continue
   for(let a of [p,q]){
    let s=stats(a)

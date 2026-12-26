@@ -1,5 +1,5 @@
 const fs=require('node:fs'),vm=require('node:vm'),read=f=>fs.readFileSync(f,'utf8')
-const src=read('data/materials.js')+'\n'+read('data/treatment.js')+'\n'+['core','process','toolpath','seam','heat','mechanics','strength','circuit','world','render','help','game'].map(n=>'src/'+n+'.js').map(read).join('\n')
+const src=read('data/materials.js')+'\n'+read('data/treatment.js')+'\n'+['core','process','toolpath','seam','heat','mechanics','strength','circuit','world','render','help','touch','game'].map(n=>'src/'+n+'.js').map(read).join('\n')
 for(const f of fs.readdirSync('tests').filter(x=>x.endsWith('.js')).sort())vm.runInNewContext(src+'\n'+read('tests/'+f),{console,structuredClone,assert:require('node:assert/strict'),performance},{filename:f})
 fs.mkdirSync('build',{recursive:true})
-fs.writeFileSync('build/Forge.html','<!doctype html><html lang="ja"><meta charset="utf-8"><title>FORGE | 工作室</title><style>*{margin:0}body{overflow:hidden;background:#151d24}canvas{display:block;width:100vw;height:100vh}</style><canvas id="screen"></canvas><script>\n'+src+'\n</script></html>')
+fs.writeFileSync('build/Forge.html','<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>FORGE | 工作室</title><style>*{margin:0}body{overflow:hidden;background:#151d24}canvas{display:block;width:100vw;height:100vh}</style><canvas id="screen"></canvas><script>\n'+src+'\n</script></html>')

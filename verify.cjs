@@ -17,6 +17,7 @@ try{require.resolve('@napi-rs/canvas')}catch{
 }
 run('tests/screen.cjs')
 run('tests/layers.cjs')
+run('tests/touch.cjs')
 run('tests/lessons.cjs')
 run('tests/benchmark.cjs')
 execFileSync(process.execPath,['tests/benchmark.cjs','--layers'],{stdio:'inherit'})

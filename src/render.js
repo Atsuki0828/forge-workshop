@@ -19,7 +19,23 @@ function raster(W,H,pixels=new Uint32Array(W*H)){
   let D=add(f,add(mul(u,(x-cx)/lens),mul(v,(y-cy)/lens)))
   return add(eye,mul(D,(h-eye[1])/D[1]))
  }
- function tri(a,b,c,col){
+ let finish=null
+ function material(p){
+  if(!p){finish=null;return}
+  let b=stats(p),c=cos(p.a),s=sin(p.a),scale=strainScale(p)
+  let colors=p.T.map((t,i)=>{
+   let oxide=1-exp(-sqrt(p.oxide2?.[i]||0)/8)
+   let base=materials[p.mat].color
+   let glow=clip((t-430)/1000,0,1)
+   return [0,1,2].map(k=>{
+    let metal=(base>>(16-8*k))&255
+    let cold=metal*(1-oxide)+[46,56,68][k]*oxide
+    return cold*(1-glow)+[420*glow,215*glow**2,110*glow**4][k]
+   })
+  })
+  finish={p,b,c,s,scale,colors}
+ }
+ function tri(a,b,c,col,light){
   if(a[1]>b[1]){let t=a;a=b;b=t}
   if(b[1]>c[1]){let t=c;c=b;b=t}
   if(a[1]>b[1]){let t=a;a=b;b=t}
@@ -32,6 +48,24 @@ function raster(W,H,pixels=new Uint32Array(W*H)){
    if(R<L){let t=L;L=R;R=t;t=l;l=s;s=t}
    let x=max(0,Math.ceil(L-.5)),end=min(W,Math.ceil(R-.5))
    let dz=(s-l)/(R-L),z=l+(x+.5-L)*dz
+   if(finish&&x<end){
+    let {p,b,c:ca,s:sa,scale,colors}=finish
+    let dx=(x+.5-cx)/lens,dy=(h-cy)/lens
+    let rx=f[0]+u[0]*dx+v[0]*dy,rz=f[2]+u[2]*dx+v[2]*dy
+    let ox=eye[0]-p.pos[0],oz=eye[2]-p.pos[2],du=u[0]/lens,dv=u[2]/lens
+    for(let i=y*W+x,stop=y*W+end;i<stop;i++,z+=dz,rx+=du,rz+=dv){
+     if(z<=zbuf[i])continue
+     let wx=ox+rx/z,wz=oz+rz/z,X=(ca*wx+sa*wz)/scale,Z=(ca*wz-sa*wx)/scale
+     let t=clip((X-b.lo[0])*16/b.size[0]-.5,0,15),j=t|0,r=t-j
+     let a=colors[j],d=colors[min(15,j+1)]
+     let grain=(Math.imul(Math.floor(Z*7),1193377)^Math.imul(Math.floor(X*.11),67493))&31
+     let band=rx*.88+rz*.46+.62
+     let shine=p.mat<6?44/(1+band*band*36)+grain*.43-10:p.mat===6?sin(Z*2+sin(X*.055+Z*.3)*2)*14+grain*.35-6:grain*.2-3
+     pixels[i]=pack((a[0]+(d[0]-a[0])*r)*light+shine,(a[1]+(d[1]-a[1])*r)*light+shine,(a[2]+(d[2]-a[2])*r)*light+shine)
+     zbuf[i]=z;ids[i]=id
+    }
+    continue
+   }
    for(let i=y*W+x,stop=y*W+end;i<stop;i++,z+=dz){
     if(z>zbuf[i]){zbuf[i]=z;pixels[i]=col;ids[i]=id}
    }
@@ -60,7 +94,7 @@ function raster(W,H,pixels=new Uint32Array(W*H)){
    F=next
   }
   let A=F.map(project)
-  for(let i=2;i<A.length;i++)tri(A[0],A[i-1],A[i],col)
+  for(let i=2;i<A.length;i++)tri(A[0],A[i-1],A[i],col,L)
  }
  function solid(cells,color,fn=x=>x,shine=false){
   const transform=cells.length<10?fn:(()=>{
@@ -110,7 +144,7 @@ function raster(W,H,pixels=new Uint32Array(W*H)){
   let direction=add(f,add(mul(u,(Math.floor(x)+.5-cx)/lens),mul(v,(Math.floor(y)+.5-cy)/lens)))
   return add(eye,mul(direction,1/inv))
  }
- return {W,H,pixels,ids,look,project,ray,pick,face,solid,block,rod,line,save,load,select:i=>id=i}
+ return {material,W,H,pixels,ids,look,project,ray,pick,face,solid,block,rod,line,save,load,select:i=>id=i}
 }
 let workshopFaces
 function simpleRoom(g){
@@ -155,6 +189,18 @@ function room(g,detail=true){
  for(let i=-3;i<=3;i++)B(i*1000,2220,0,220,60,7100,white)
  B(0,-44,0,1600,40,840,ink)
  B(0,-14,0,1620,28,860,0xc58650)
+ if(detail){
+  for(let z=-400;z<=400;z+=50){
+   L([-800,.1,z],[800,.1,z],0x915635)
+   for(let i=1;i<9;i++){
+    let a=z+i*5.4,prev=[-800,.2,a]
+    for(let x=-700;x<=800;x+=100){
+     let next=[x,.2,a+sin(x*.008+i*9+z)*1.6]
+     L(prev,next,i%3?0xba7848:0xd99762);prev=next
+    }
+   }
+  }
+ }
  B(0,1,0,960,2,585,0x284955)
  B(0,-305,0,1390,35,640,0x374b54)
  if(!detail)return
@@ -208,19 +254,17 @@ function drawParts(g,w,rolling=false,pass='all'){
   if(pass!=='fixtures'){
   if(!rolling){
    g.select(0)
-   B(0,2.5,0,b.size[0]+6,.25,b.size[2]+6,0x18333d,q=>{
-    let v=worldPoint(p,add(q,[b.mid[0]+4,0,b.mid[2]+4]));v[1]=2.5;return v
+   // Project the silhouette onto the mat along the key light.
+   const shell=exterior.get(p.cells)||p.cells
+   g.solid(shell,0x132d37,q=>{
+    let v=transform(q)
+    return [v[0]+.48*v[1],2.35,v[2]-.32*v[1]]
    })
   }
   g.select(i+1)
-  let hot=max(...p.T)
-  if(hot>400){
-   for(let j=0;j<16;j++){
-    let a=b.lo[0]+b.size[0]*j/16,t=p.T[j]
-    let slab=slice(slice(p.cells,X,a+b.size[0]/16),[-1,0,0],-a)
-    g.solid(slab,t>1100?0xffbd56:t>700?0xff6124:t>400?0xcc482b:materials[p.mat].color,transform,true)
-   }
-  }else g.solid(exterior.get(p.cells)||p.cells,p.broken?0x714b41:materials[p.mat].color,transform,true)
+  g.material(p)
+  g.solid(exterior.get(p.cells)||p.cells,materials[p.mat].color,transform)
+  g.material(null)
   }
   if(pass==='body')continue
   g.select(i+1)

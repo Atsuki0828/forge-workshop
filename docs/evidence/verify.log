@@ -1,6 +1,6 @@
-voxel 2 153088 5.113261999999992
-voxel 1 152960 8.66470099999998
-voxel 0.5 152968 16.39164599999998
+voxel 2 153088 11.366036000000008
+voxel 1 152960 13.903884000000005
+voxel 0.5 152968 46.521574999999984
 analytic 152971.68146928205
 RC 0.6302887876708809 pendulum -0.10001131126660188
 RC 0.6319366957112516 pendulum -0.0999952320931272
@@ -48,6 +48,7 @@ Quench °C/s water / oil / thick water 143.42467746009012 46.16966688442478 15.7
 Weld actual contact length, gap, cavity avoidance and skew false positive OK 30
 slice / cut-weld-motor-AVR 1.2037952 0.26721209546519686
 geometry snapshot isolation and reusable depth target OK
+Inertia integral, oxide at 900 C / 10 s (um) 11.818164574803776 radiation J 45.29384041666344
 Print union, unsupported layer, thread angle + empty hole, local forging. Oblique thread volume error % 0.001940095712482659
 UI OK
 A GUI frame joints and overload passed
@@ -57,6 +58,7 @@ D GUI custom code, PWM and servo passed
 GUI ruler, linked module and Undo passed
 GUI overlapping ABS paths and inclined thread passed
 Layered 3D rendering, camera, pins, undo and cache invalidation OK
+Touch: orbit, two-finger zoom/pan, move, Undo, tap machining, resize, eight panels and practice bench OK
 Guided task A 同じ荷重で破断と保持を確認できました。
 Guided task B 先端と母材の硬さを比較できました。
 Guided task C 開閉、点灯、過電流による焼損を確認しました。
@@ -64,17 +66,17 @@ Guided task D サーボ角とモーター回転数を確認できました。
 Guided task E 受信映像で1 m以上の走行を確認しました。
 All five guided replays passed. No human observation is implied.
 Single canvas
-idle 237.9 fps, p95 ms 10.28
-powered 62.7 fps, p95 ms 30.94
-FPV 52.4 fps, p95 ms 29.51
-FPV receiver 328.8 fps, p95 ms 9.32
-thread 176.1 fps, p95 ms 17.25
-thread operation + first paint ms 67.2 72.4 67.6 44.3 35.8 58.6 62.7 29.5 39.6 19.3
+idle 271.1 fps, p95 ms 11.70
+powered 73.6 fps, p95 ms 21.37
+FPV 52.5 fps, p95 ms 35.59
+FPV receiver 138.5 fps, p95 ms 18.94
+thread 206.6 fps, p95 ms 10.44
+thread operation + first paint ms 76.8 31.0 21.3 25.1 30.0 44.4 22.0 48.0 23.4 34.5
 Layered canvases (excludes browser compositing)
-idle 380.9 fps, p95 ms 9.27
-powered 120.2 fps, p95 ms 18.06
-FPV 66.4 fps, p95 ms 22.48
-FPV receiver 397.5 fps, p95 ms 5.48
-thread 280.5 fps, p95 ms 7.65
-thread operation + first paint ms 72.1 113.0 30.7 28.3 31.1 141.1 30.8 26.3 48.3 29.1
+idle 666.5 fps, p95 ms 2.38
+powered 115.4 fps, p95 ms 17.59
+FPV 30.3 fps, p95 ms 53.21
+FPV receiver 233.6 fps, p95 ms 12.83
+thread 382.0 fps, p95 ms 4.78
+thread operation + first paint ms 146.9 41.9 52.5 31.1 39.5 38.4 42.1 75.6 65.8 32.7
 Build and automated checks passed. Hardware and novice trials require separate evidence.

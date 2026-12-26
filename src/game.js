@@ -9,10 +9,11 @@ const guides=[
  ['工房を FPV 走行','最初の板に穴をあけてシャシーに。部品は同じ板に載せる。','回路に電池・AVR・無線・カメラ・液晶を各＋1、−0で追加。','モーター（信号3）とサーボ（信号4）を同じ電源に追加。','コードに pwm(3,radio(0)); と servo(4,radio(1)); を書込み。','「試験」で車軸X=80に駆動軸、−80に操舵軸を追加。','走行開始。↑前進、↓後退、← →旋回。1 m走り映像を確認。Escで帰還。']
 ]
 function game(canvas,host){
- const ctx=canvas.getContext('2d'),W=canvas.width,H=canvas.height
- const L=90,R=W-304,top=66,bottom=H-54,vw=R-L,vh=bottom-top
+ const ctx=canvas.getContext('2d'),compact=!!host.touch
+ let entries=null,W=canvas.width,H=canvas.height
+ let L=compact?0:90,R=compact?W:W-304,top=compact?0:66,bottom=compact?H:H-54,vw=R-L,vh=bottom-top
  const sceneCtx=host.surface?.getContext('2d')||ctx
- const image=sceneCtx.createImageData(vw,vh),g=raster(vw,vh,new Uint32Array(image.data.buffer))
+ let image=sceneCtx.createImageData(vw,vh),g=raster(vw,vh,new Uint32Array(image.data.buffer))
  let w=scene(),selected=0,tab=1,op=0,jt=1,mat=0,kind=0,el=0,snap=5,playing=false,rolling=false,walk=false,help=false,lesson=0,challenge=false
  let follow=true,experiments={},originalBench=null
  let fixtureState,workCache,bodyBuffer,workState,fpvMode=false,benchmark=null,guideStep=1,guideOpen=false,displayed,simRemainder=0,ruler=null
@@ -77,7 +78,7 @@ function game(canvas,host){
    case 6:{
     if(!m.mp||!p.liquid?.every(f=>f>=1))throw Error('全体を融点以上に加熱し、液相率を100%にしてください')
     let height=b.V/(obj.len*obj.wide)
-    p.cells=[box(obj.len,height,obj.wide)];p.T.fill(20);p.liquid.fill(0);p.pool=false;break
+    p.cells=[box(obj.len,height,obj.wide)];p.T.fill(20);p.liquid.fill(0);p.pool=false;delete p.oxide2;break
    }
    case 7:thread(p,at,obj.r,obj.step,axis);break
    case 8:{
@@ -125,15 +126,18 @@ function game(canvas,host){
   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(X,Y);ctx.strokeStyle=c;ctx.lineWidth=width;ctx.stroke()
  }
  function rect(x,y,w,h,color,r=0){
+  if(entries)return
   ctx.fillStyle=color
   if(r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
   else ctx.fillRect(x,y,w,h)
  }
  function txt(t,x,y,size=14,color=pal.text,align='left',bold=false,width=2000,mono=false){
+  if(entries){entries.push({t,y,color});return}
   ctx.font=(bold?'bold ':'')+size+'px '+(mono?'monospace':'"Noto Sans CJK JP","Yu Gothic",sans-serif')
   ctx.textBaseline='middle';ctx.textAlign=align;ctx.fillStyle=color;ctx.fillText(String(t),x,y,width)
  }
  function button(t,x,y,w,h,fn,active=false,size=14){
+  if(entries){entries.push({t:String(t).replace(/  +(Enter|V)$/,''),y:y+h/2,w,fn,active});return}
   let over=mx>=x&&mx<x+w&&my>=y&&my<y+h
   rect(x,y,w,h,active?hot:over?'#435361':dim,5)
   txt(t,x+w/2,y+h/2,size,active?'#18212b':pal.text,'center',active,w-5)
@@ -221,7 +225,8 @@ function game(canvas,host){
     if(p.mat===1)text('硬さは推定上限。焼戻しの資料範囲 200〜500℃。')
     text('熱ひずみ '+fmt((strainScale(p)-1)*100,3)+' %')
     text('炉は設定温度に達するまで時間を省略。')
-    text('金属は融点に達したら鋳造できます。')
+    if(p.mat<2)text('酸化膜  先端 '+fmt(sqrt(p.oxide2?.at(-1)||0),2)+' µm    空気中 600〜1300℃',teal)
+    else text('金属は融点に達したら鋳造できます。')
     break
    case 3:
     grid(joins,jt,i=>jt=i)
@@ -319,7 +324,66 @@ function game(canvas,host){
   }
   fieldAt('probe','テスター ＋',1,0,63);fieldAt('ref','テスター −',1,0,63)
  }
+ function preview(p,s){
+   if(tab===1){
+    const point=q=>g.project(worldPoint(p,[q[0],s.size[1]+5,q[2]]))
+    let c=[obj.x,0,obj.z],a=point(c),n=rot(Z,obj.angle*rad)
+    let inclined=[1,3,7].includes(op),axis=rot(X,obj.angle*rad),slope=cos(obj.tilt*rad)
+    if(inclined&&abs(slope)>.05){
+     const dy=op===3?obj.deep/2-obj.rise:s.size[1]/2-obj.rise
+     c=add(c,mul(axis,dy*Math.tan(obj.tilt*rad)));a=point(c)
+    }
+    if(a[0]>0&&a[0]<vw&&a[1]>0&&a[1]<vh){
+     ctx.save();ctx.beginPath();ctx.rect(L,top,vw,vh);ctx.clip()
+     if([0,2,4,5].includes(op)){
+      let b=point(add(c,mul(n,220))),d=point(add(c,mul(n,-220)))
+      ctx.setLineDash([6,5]);stroke(L+b[0],top+b[1],L+d[0],top+d[1],hot,2);ctx.setLineDash([])
+     }else if(op===8){
+      let pts=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([dx,dz])=>g.project(worldPoint(p,add([c[0],s.size[1]+3+obj.rise,c[2]],rot([dx*obj.len/2,0,dz*obj.wide/2],obj.angle*rad)))))
+      let prev=pts.at(-1)
+      for(let q of pts){stroke(L+prev[0],top+prev[1],L+q[0],top+q[1],teal,2);prev=q}
+     }else if([1,3,7].includes(op)){
+      const rim=t=>point(add(c,add(mul(axis,obj.r*cos(t)/max(.05,slope)),mul(n,obj.r*sin(t)))))
+      let b=rim(0)
+      for(let j=1;j<=32;j++){let d=rim(j*PI/16);stroke(L+b[0],top+b[1],L+d[0],top+d[1],hot,2);b=d}
+     }
+     let x=L+a[0],y=top+a[1]
+     rect(x-4,y-4,8,8,hot,4);rect(x+10,y-26,114,24,body,3);txt(fmt(obj.x,1)+' , '+fmt(obj.z,1),x+17,y-14,12,hot)
+     ctx.restore()
+    }
+   }
+ }
+ function monitor(){
+  if(rolling){
+   let f=w.video.image
+   if(fpvMode)rect(L,top,vw,vh,'#0a1116')
+   if(!fpvMode){
+    rect(L+17,top+62,332,215,body,6)
+    txt('FPV   /   '+(f?f.width+' × '+f.height+'    '+fmt(w.video.delay*1000)+' ms':'受信待ち'),L+26,top+79,12,teal)
+   }
+   if(f){
+    if(!fpv||fpv.width!==f.width)fpv=host.canvas(f.width,f.height)
+    if(displayed!==f){
+     let c=fpv.getContext('2d'),img=c.createImageData(f.width,f.height)
+     decodeFrame(f,new Uint32Array(img.data.buffer));c.putImageData(img,0,0);displayed=f
+    }
+    ctx.imageSmoothingEnabled=false
+    if(fpvMode){
+     let width=min(vw,vh*16/9),height=width*9/16
+     ctx.drawImage(fpv,L+(vw-width)/2,top+(vh-height)/2,width,height)
+     txt('FPV   '+f.width+' × '+f.height+'    '+fmt(w.video.delay*1000)+' ms   '+fmt(w.car.v,2)+' m/s',L+21,top+30,14,teal)
+    }else ctx.drawImage(fpv,L+23,top+92,320,180)
+   }
+  }
+ }
  function hud(){
+  if(compact){
+   hit=[]
+   if(!rolling&&!walk)preview(part(),stats(part()))
+   monitor()
+   if(ruler)for(let q of ruler){let [x,y]=g.project(q);rect(x-5,y-5,10,10,teal,5)}
+   return
+  }
   hit=[]
   rect(0,0,W,top,body);rect(0,top,L,vh,body);rect(R,top,W-R,vh,panel);rect(0,bottom,W,H-bottom,body)
   for(let i=0;i<3;i++)stroke(20+i*9,46,30+i*9,19,hot,5)
@@ -370,33 +434,7 @@ function game(canvas,host){
   }
   if(!rolling&&!walk){
    let p=part(),s=stats(p)
-   if(tab===1){
-    const point=q=>g.project(worldPoint(p,[q[0],s.size[1]+5,q[2]]))
-    let c=[obj.x,0,obj.z],a=point(c),n=rot(Z,obj.angle*rad)
-    let inclined=[1,3,7].includes(op),axis=rot(X,obj.angle*rad),slope=cos(obj.tilt*rad)
-    if(inclined&&abs(slope)>.05){
-     const dy=op===3?obj.deep/2-obj.rise:s.size[1]/2-obj.rise
-     c=add(c,mul(axis,dy*Math.tan(obj.tilt*rad)));a=point(c)
-    }
-    if(a[0]>0&&a[0]<vw&&a[1]>0&&a[1]<vh){
-     ctx.save();ctx.beginPath();ctx.rect(L,top,vw,vh);ctx.clip()
-     if([0,2,4,5].includes(op)){
-      let b=point(add(c,mul(n,220))),d=point(add(c,mul(n,-220)))
-      ctx.setLineDash([6,5]);stroke(L+b[0],top+b[1],L+d[0],top+d[1],hot,2);ctx.setLineDash([])
-     }else if(op===8){
-      let pts=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([dx,dz])=>g.project(worldPoint(p,add([c[0],s.size[1]+3+obj.rise,c[2]],rot([dx*obj.len/2,0,dz*obj.wide/2],obj.angle*rad)))))
-      let prev=pts.at(-1)
-      for(let q of pts){stroke(L+prev[0],top+prev[1],L+q[0],top+q[1],teal,2);prev=q}
-     }else if([1,3,7].includes(op)){
-      const rim=t=>point(add(c,add(mul(axis,obj.r*cos(t)/max(.05,slope)),mul(n,obj.r*sin(t)))))
-      let b=rim(0)
-      for(let j=1;j<=32;j++){let d=rim(j*PI/16);stroke(L+b[0],top+b[1],L+d[0],top+d[1],hot,2);b=d}
-     }
-     let x=L+a[0],y=top+a[1]
-     rect(x-4,y-4,8,8,hot,4);rect(x+10,y-26,114,24,body,3);txt(fmt(obj.x,1)+' , '+fmt(obj.z,1),x+17,y-14,12,hot)
-     ctx.restore()
-    }
-   }
+   preview(p,s)
    let j=0
    for(let [i,q] of w.parts.entries()){
     if(j>6)break
@@ -417,27 +455,7 @@ function game(canvas,host){
     button((k+1)+' '+d.type+'  '+d.a+'→'+d.b,x,y,152,24,((i)=>()=>chooseDev(i))(k),k===el,12);k++
    }
   }
-  if(rolling){
-   let f=w.video.image
-   if(fpvMode)rect(L,top,vw,vh,'#0a1116')
-   if(!fpvMode){
-    rect(L+17,top+62,332,215,body,6)
-    txt('FPV   /   '+(f?f.width+' × '+f.height+'    '+fmt(w.video.delay*1000)+' ms':'受信待ち'),L+26,top+79,12,teal)
-   }
-   if(f){
-    if(!fpv||fpv.width!==f.width)fpv=host.canvas(f.width,f.height)
-    if(displayed!==f){
-     let c=fpv.getContext('2d'),img=c.createImageData(f.width,f.height)
-     decodeFrame(f,new Uint32Array(img.data.buffer));c.putImageData(img,0,0);displayed=f
-    }
-    ctx.imageSmoothingEnabled=false
-    if(fpvMode){
-     let width=min(vw,vh*16/9),height=width*9/16
-     ctx.drawImage(fpv,L+(vw-width)/2,top+(vh-height)/2,width,height)
-     txt('FPV   '+f.width+' × '+f.height+'    '+fmt(w.video.delay*1000)+' ms   '+fmt(w.car.v,2)+' m/s',L+21,top+30,14,teal)
-    }else ctx.drawImage(fpv,L+23,top+92,320,180)
-   }
-  }
+  monitor()
   txt('質量  '+fmt(s.mass,3)+' kg',19,bottom+27,14,teal)
   txt('温度  '+fmt(max(...p.T))+' ℃',173,bottom+27,14)
   button('スナップ  '+(snap?snap+' mm':'OFF'),308,bottom+11,138,32,()=>snap=({0:1,1:5,5:10,10:0})[snap],false,13)
@@ -532,11 +550,11 @@ function game(canvas,host){
   }
   if(rolling){aim=[w.car.x*1000,-780,w.car.z*1000];pos=add(aim,rot([0,600,880],w.car.a))}
   let k=pos.join()+aim.join()+rolling+walk
-  let signature=w.parts.map(p=>[stats(p),p.a,...p.pos,p.broken,...p.T])
+  let signature=w.parts.map(p=>[stats(p),p.a,...p.pos,p.broken,...p.T,...(p.oxide2||[])])
   let staticWork=k===cache&&workCache&&signature.length===workState.length&&signature.every((s,i)=>s.every((v,j)=>v===workState[i][j]))
   if(!staticWork)workCache=null
   if(k!==cache){
-   g.look(pos,aim,rolling||walk?65:48);if(rolling)simpleRoom(g);else room(g,true)
+   g.look(pos,aim,rolling||walk?65:compact?2*Math.atan(Math.tan(24*rad)*max(1,vh/vw))/rad:48);if(rolling)simpleRoom(g);else room(g,true)
    if(!rolling){base=g.save(base);cache=k}else cache=null
   }else if(!workCache)g.load(base)
   // Thermal dilation, camera and transforms are part of staticWork.
@@ -604,7 +622,37 @@ function game(canvas,host){
   else if(k==='tab')choose(selected+1)
   else if(k==='delete')removePart()
  }
- return {render,down,move,up:()=>drag=null,press,wheel:d=>D=clip(D*exp(d*.001),70,4000),world:()=>w,buttons:()=>hit}
+ function controls(){
+  entries=[]
+  menu()
+  let items=entries;entries=null
+  let advice=guideOpen?guidance(w,lesson,selected,playing,rolling,experiments):null
+  let readout=ruler?(ruler.length===2?fmt(norm(sub(...ruler)),2)+' mm':'測る面を2点タップ'):timer>0?toast:materials[part().mat].name+'   '+fmt(stats(part()).mass,3)+' kg   '+fmt(max(...part().T))+' ℃'
+  return {items,readout,tab,rolling,playing,walk,fpvMode,ruler:!!ruler,advice,lab:!!originalBench,snap,selected,count:w.parts.length,scope:w.scope,
+   invoke(fn){try{fn()}catch(e){info(e.message)}},
+   select:i=>{tab=i},choose,back,run,focus,
+   start:i=>{lesson=i;openLab()},leaveLab,
+   view:(a,b)=>{focus();A=a;B=b},
+   snapNext:()=>snap=({0:1,1:5,5:10,10:0})[snap],
+   home:()=>{focus();ruler=null},
+   walkOn:()=>{walk=true;A=0;B=.25;ruler=null},
+   save:()=>{host.save('w'+obj.slot,serialize(w));info('保存しました')}
+  }
+ }
+ function resize(width,height){
+  if(!compact||width===W&&height===H)return
+  W=R=vw=canvas.width=width;H=bottom=vh=canvas.height=height
+  if(host.surface){host.surface.width=W;host.surface.height=H}
+  image=sceneCtx.createImageData(W,H);g=raster(W,H,new Uint32Array(image.data.buffer))
+  cache=base=workCache=bodyBuffer=fixtureState=null
+ }
+ function pan(dx,dy,ratio){
+  if(walk||rolling)return
+  let span=2*D*Math.tan(24*rad)/min(vw,vh)
+  target=add(target,rot([-dx*span,dy*span*cos(B),-dy*span*sin(B)],-A))
+  D=clip(D/ratio,70,4000)
+ }
+ return {controls,resize,pan,render,down,move,up:()=>drag=null,press,wheel:d=>D=clip(D*exp(d*.001),70,4000),world:()=>w,buttons:()=>hit}
 }
 if(typeof document!=='undefined'){
  const canvas=document.getElementById('screen')
@@ -613,7 +661,8 @@ if(typeof document!=='undefined'){
   const dlg=document.createElement('dialog')
   dlg.style.cssText='margin:auto;padding:25px;background:#17232e;color:white;border:1px solid #506070;border-radius:12px;font:16px sans-serif'
   dlg.innerHTML='<b>AVR　プログラム</b><br><br><textarea spellcheck="false" style="padding:15px;color:#72efd5;background:#09121a;font:17px monospace" cols="46" rows="15"></textarea><br><br><button style="padding:10px 22px">反映する</button>　<button style="padding:10px 22px">キャンセル</button>'
-  let area=dlg.querySelector('textarea');area.value=text
+  dlg.style.maxWidth='82vw';dlg.style.maxHeight='80dvh'
+  let area=dlg.querySelector('textarea');area.style.maxWidth='72vw';area.style.maxHeight='47dvh';area.value=text
   let buttons=dlg.querySelectorAll('button');buttons[0].onclick=()=>{accept(area.value);dlg.close()};buttons[1].onclick=()=>dlg.close()
   document.body.append(dlg);dlg.onclose=()=>dlg.remove();dlg.showModal();area.focus()
  }
@@ -621,20 +670,25 @@ if(typeof document!=='undefined'){
   let s=max(1120/innerWidth,760/innerHeight)
   canvas.width=round(innerWidth*s);canvas.height=round(innerHeight*s)
  }
- resize()
+ const touch=new URLSearchParams(location.search).get('touch')==='1'||navigator.maxTouchPoints>0||innerWidth<850
+ if(touch)canvas.width=canvas.height=400
+ else resize()
  const surface=createCanvas(canvas.width,canvas.height)
  canvas.before(surface)
  surface.style.cssText='position:fixed;inset:0;pointer-events:none'
  canvas.style.cssText='position:relative'
- const host={surface,record:report=>{
+ const host={touch,surface,record:report=>{
   const link=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(report)],{type:'application/json'}))
   link.href=url;link.download='Forge-timing.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
  },canvas:createCanvas,edit:editor,ask:(t,v,f)=>{let a=prompt(t,v);if(a!==null)f(a)},save:(k,s)=>localStorage.setItem('forge1:'+k,s),load:k=>{let s=localStorage.getItem('forge1:'+k);if(!s)throw Error('このスロットには保存がありません');return s}}
  let app=game(canvas,host),last=performance.now()
+ if(touch)mountTouch(app,canvas,surface)
+ else{
  const coords=e=>[e.clientX*canvas.width/innerWidth,e.clientY*canvas.height/innerHeight]
  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);app.down(...coords(e),e.button!==0)}
  canvas.onpointermove=e=>app.move(...coords(e));canvas.onpointerup=canvas.onpointercancel=app.up
  canvas.oncontextmenu=e=>e.preventDefault();canvas.onwheel=e=>app.wheel(e.deltaY)
+ }
  window.onkeydown=e=>{if(document.querySelector('dialog'))return;if(e.key==='Tab'||e.key===' ')e.preventDefault();if(!e.repeat)app.press(e.key,true,e.ctrlKey||e.metaKey)}
  window.onkeyup=e=>app.press(e.key,false)
  window.onblur=()=>{for(let k of ['w','s','a','d','up','down','left','right'])app.press(k,false)}

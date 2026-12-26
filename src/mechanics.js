@@ -34,7 +34,7 @@ function mechanics(w,dt){
  for(let j of w.links){
   if(j.broken||!j.offset)continue
   let p=w.parts[j.a],q=w.parts[j.b],motor=w.elec.find(d=>d.type==='モーター'&&d.mount===j.a)
-  let a=center(p),b=center(q),d=sub(b,a),l=norm(d),s=stats(q),I=s.mass*(s.size[0]**2+s.size[2]**2)*1e-6/12
+  let a=center(p),b=center(q),d=sub(b,a),l=norm(d),s=stats(q),I=inertiaY(q)+s.mass*l*l*1e-6
   let speed=motor?.omega||0
   let force=0
   if(j.type==='ばね'){
@@ -48,9 +48,9 @@ function mechanics(w,dt){
    let servo=w.elec.find(d=>d.type==='サーボ'&&d.mount===j.a)
    if(servo&&live(servo))j.omega=clip((servo.angle*rad-j.angle)/dt,-8.73,8.73)
    else{
-    j.omega+=dt*(motor?.tau||0)/max(I,1e-7)
+    j.omega+=dt*(motor?.tau||0)/max(I,1e-14)
     let resist=(j.type==='軸受'?.002:w.friction)*s.mass*9.80665*j.width*.0005
-    j.omega=Math.sign(j.omega)*max(0,abs(j.omega)-resist*dt/max(I,1e-7))
+    j.omega=Math.sign(j.omega)*max(0,abs(j.omega)-resist*dt/max(I,1e-14))
    }
    j.angle+=j.omega*dt
    force=s.mass*l*.001*j.omega**2
@@ -90,4 +90,23 @@ function meltStep(w,dt){
   }
   p.meltClock=0
  }
+}
+
+// Integrate the squared radial distance on each signed tetrahedron.
+const inertiaCache=new WeakMap()
+function inertiaY(p){
+ let s=stats(p),key=p.cells
+ if(inertiaCache.has(key))return inertiaCache.get(key)*s.mass
+ let J=0
+ for(let c of key)for(let f of c)for(let i=2;i<f.length;i++){
+  let a=sub(f[0],s.com),b=sub(f[i-1],s.com),d=sub(f[i],s.com)
+  let v=dot(a,cross(b,d))/6
+  for(let k of [0,2]){
+   let x=a[k],y=b[k],z=d[k]
+   J+=v*(x*x+y*y+z*z+x*y+y*z+z*x)/10
+  }
+ }
+ let r2=J/s.V*1e-6
+ inertiaCache.set(key,r2)
+ return s.mass*r2
 }

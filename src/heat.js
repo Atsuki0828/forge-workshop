@@ -69,6 +69,30 @@ function exchange(w,j,dt){
  return Q
 }
 function thermalWorld(w,dt,air=10){
- for(let p of w.parts)if(max(...p.T)>20.001)thermal(p,dt,air)
+ for(let p of w.parts)if(max(...p.T)>20.001){
+  if(air>0)oxidize(p,dt)
+  thermal(p,dt,air)
+  if(air>0)radiation(p,dt)
+ }
  for(let j of w.links)exchange(w,j,dt)
+}
+
+// Turkdogan, Fundamentals of Steelmaking, Eqs. 2.37–2.40.
+// State is the square of the adherent oxide thickness in square micrometres.
+function oxidize(p,dt){
+ if(p.mat>1||dt<=0)return
+ p.oxide2??=Array(p.T.length).fill(0)
+ for(let i=0;i<p.T.length;i++){
+  let t=p.T[i]
+  if(t>=600&&t<=1300)p.oxide2[i]+=dt*1e8*10**(.9777-8868/(t+273.15))/1.877
+ }
+}
+function radiation(p,dt){
+ if(p.mat>1)return
+ let s=stats(p),[x,y,z]=s.size,area=2*(x*y+x*z+y*z)*1e-6
+ const k=5.670374419e-8*.54*area/s.mass
+ for(let i=0;i<p.T.length;i++){
+  let H=enthalpy(p,i),T=p.T[i]+273.15
+  if(H>0)setEnthalpy(p,i,max(0,H-k*dt*(T**4-293.15**4)))
+ }
 }
