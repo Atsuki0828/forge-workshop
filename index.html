@@ -1,0 +1,2113 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><title>FORGE | 工作室</title><style>*{margin:0}body{overflow:hidden;background:#151d24}canvas{display:block;width:100vw;height:100vh}</style><canvas id="screen"></canvas><script>
+// rho kg/m³, E GPa, ys/uts MPa, H scale as noted, mp °C (solidus), k W/mK,
+// cp J/kgK, sigma MS/m, alpha µm/mK, latent kJ/kg. null = no distinct transition.
+const ref='https://www.makeitfrom.com/material-properties/', steels='https://www.makeitfrom.com/compare/Cold-Drawn-1018-Carbon-Steel/Hot-Rolled-1045-Carbon-Steel'
+const materials=[
+ ['軟鋼 1018',7870,190,400,480,140,'HB',1420,51.9,486,6.3,12,250,0x94a4b3,[steels,'https://www.mwcomponents.com/uploads/Resource-Center/Elgin-Material-Sheets/Carbon-Steel-Grade-1018-Data-Sheet_Elgin.pdf']],
+ ['炭素鋼 1045',7850,190,330,620,180,'HB',1420,49.8,486,6.2,12,250,0x77889a,[steels,'https://www.azom.com/article.aspx?ArticleID=6130','https://xmake.com/materials/cnc-metal/carbon-steel/carbon-steel-1045/']],
+ ['ステンレス 304',8000,200,230,580,170,'HB',1400,16.2,500,1.39,17.2,290,0xb9c8d2,[ref+'Annealed-304-Stainless-Steel','https://matweb.com/search/DataSheet.aspx?MatGUID=edb229c36fc849628289705c796c4d89']],
+ ['アルミ 6061-T6',2700,69,270,310,93,'HB',582,170,900,25,23.6,400,0xc4d0d6,[ref+'6061-T6-Aluminum','https://asm.matweb.com/search/SpecificMaterial.asp?bassnum=MA6061T6']],
+ ['銅 C11000',8960,120,69,220,40,'HRF',1083,390,390,58,17,210,0xd97c52,[ref+'Annealed-OS050-C11000-Copper',ref+'1-8-Hard-H00-C11000-Copper']],
+ ['真鍮 C26000',8200,110,140,350,54,'HRF*',920,120,390,16.24,20,170,0xe4b45e,[ref+'Annealed-OS025-C26000-Brass','https://www.matweb.com/search/DataSheet.aspx?MatGUID=aeac472e2ef04f12bddb09ea8fab8379']],
+ ['木材 オーク',700,12,null,80,1290,'lbf',null,.17,1600,0,6,null,0xbf8152,['https://www.makeitfrom.com/compare/Acrylonitrile-Butadiene-Styrene-ABS/Hardwood','https://www.wood-database.com/red-oak/','https://www.ippc.int/static/media/files/publications/en/2013/06/05/1367336207_TPFQ_2013_Jun_36_Simpson%26TenWold.pdf']],
+ ['樹脂 ABS',1050,2.3,40,45,103,'HRR',null,.17,1400,0,90,null,0xe87136,[ref+'Acrylonitrile-Butadiene-Styrene-ABS','https://midlandplastics.com/download_file/force/92/199','https://portal.powertec.com.au/technical-library/manufacturing/materials/abs-plastic']],
+ ['天然ゴム NR',1000,.003,null,19,60,'Shore A',null,.14,1550,0,null,null,0x38434a,[ref+'Isoprene-Natural-Rubber-IR-NR','https://matmake.com/materials-data/natural-rubber-properties.html','https://www.redwoodplastics.com/wp-content/uploads/2021/01/Redwood-Bridge-Pad-2021-w.pdf']]
+].map(([name,rho,E,ys,uts,H,scale,mp,k,cp,sigma,alpha,latent,color,sources])=>({name,rho,E,ys,uts,H,scale,mp,k,cp,sigma,alpha,latent,color,sources}))
+
+// Approximate reference points, not a certified lot specification.
+// H is Grossmann quench severity in inverse inches. Sources include page numbers.
+const treatment1045={
+ H:{water:1,oil:.3},
+ onsetRate:60,
+ quenchUpperHB:595,
+ // Temperature °C, graph reading HRC, approximate HB from a steel conversion table
+ temper:[[200,55,559],[300,49,467],[400,42,391],[500,35,325]],
+ sources:{
+  severity:'https://www.fa-fe.com/files/pdf/libri_articoli/en/1_Steel_metallurgy_Vol_I.pdf#page=211',
+  threshold:'https://www.osti.gov/servlets/purl/898032#page=13',
+  upper:'https://apm.matweb.com/search/datasheettext.aspx?matguid=e2fd4473c1ac4dd5a49b20ddeff4f1ac',
+  temper:'https://files.abrams-industries.com/steel/en_eu/1045.pdf#page=4',
+  hardnessConversion:'https://surfacetechnologies.curtisswright.com/sites/default/files/Resources/tac/shot-peening/MIC-CWST-ShotPeeningApplications10thEdition.pdf#page=4'
+ }
+}
+
+'use strict'
+const {sqrt,cos,sin,abs,min,max,PI,hypot,round,exp}=Math,rad=PI/180
+const clip=(x,a,b)=>min(b,max(a,x)), add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],mul=(a,k)=>[a[0]*k,a[1]*k,a[2]*k],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+const norm=a=>sqrt(dot(a,a)),unit=a=>mul(a,1/(norm(a)||1)),mean=ps=>mul(ps.reduce(add),1/ps.length)
+const X=[1,0,0],Y=[0,1,0],Z=[0,0,1],O=[0,0,0]
+function rot([x,y,z],a){return [x*cos(a)-z*sin(a),y,x*sin(a)+z*cos(a)]}
+function box(w,h,d,p=O){
+ const v=Array.from({length:8},(_,i)=>add(p,[(i&1?w:-w)/2,(i&2?h:-h)/2,(i&4?d:-d)/2]))
+ return ['0231','4576','0154','2673','0462','1375'].map(f=>[...f].map(i=>v[i]))
+}
+const mapSolid=(cells,fn)=>cells.map(c=>c.map(f=>f.map(fn)))
+function bounds(cells){
+ const lo=[Infinity,Infinity,Infinity],hi=mul(lo,-1)
+ for(let c of cells)for(let f of c)for(let p of f)for(let i=0;i<3;i++){lo[i]=min(lo[i],p[i]);hi[i]=max(hi[i],p[i])}
+ return {lo,hi,size:sub(hi,lo),mid:mul(add(lo,hi),.5)}
+}
+function measure(cells){
+ let err=0,V=0,M=[0,0,0]
+ for(let c of cells)for(let f of c)for(let i=2;i<f.length;i++){
+  let a=f[0],b=f[i-1],d=f[i],v=(a[0]*(b[1]*d[2]-b[2]*d[1])+a[1]*(b[2]*d[0]-b[0]*d[2])+a[2]*(b[0]*d[1]-b[1]*d[0]))/6
+  let y=v-err,t=V+y;err=(t-V)-y;V=t
+  for(let j=0;j<3;j++)M[j]+=(a[j]+b[j]+d[j])*v*.25
+ }
+ return {V,com:mul(M,1/(V||1))}
+}
+// Intersection with dot(x,n) <= h. Faces have outward winding.
+function half(cell,n,h){
+ let faces=[],ring=[],positive=false,negative=false
+ for(let f of cell){
+  let out=[],a=f.at(-1),u=dot(n,a)-h
+  for(let b of f){
+   let v=dot(n,b)-h
+   if(v>1e-7)positive=true
+   if(v< -1e-7)negative=true
+   if((u< -1e-7&&v>1e-7)||(v< -1e-7&&u>1e-7)){
+    let p=add(a,mul(sub(b,a),u/(u-v)));out.push(p);ring.push(p)
+   }
+   if(abs(v)<=1e-7)ring.push(b)
+   if(v<=1e-7)out.push(b)
+   a=b;u=v
+  }
+  if(out.length>=3)faces.push(out)
+ }
+ if(!negative)return null
+ if(!positive)return cell
+ ring=ring.filter((p,i)=>ring.findIndex(q=>norm(sub(p,q))<1e-6)===i)
+ if(ring.length>=3){
+  let mid=mean(ring),u=unit(sub(ring[0],mid)),v=cross(n,u)
+  const phase=p=>Math.atan2(dot(sub(p,mid),v),dot(sub(p,mid),u))
+  faces.push(ring.sort((a,b)=>phase(a)-phase(b)))
+ }
+ return faces
+}
+const slice=(cells,n,h)=>cells.map(c=>half(c,n,h)).filter(Boolean)
+const split=(cells,n,h)=>[slice(cells,n,h),slice(cells,mul(n,-1),-h)]
+function cut(p,n,h,kerf=1){
+ const a=slice(p.cells,n,h-kerf/2),b=slice(p.cells,mul(n,-1),-h-kerf/2)
+ if(!a.length||!b.length)throw Error('切断面が材料の外です')
+ p.cells=a
+ return {...structuredClone(p),cells:b}
+}
+function weld(m,amps,speed,tilt,length,thick,eff=.8,volt=20){
+ const Jmm=eff*volt*amps*max(0,cos(tilt*rad))/speed
+ const melt=Jmm/(m.rho*1e-9*(m.cp*(m.mp-20)+m.latent*1000))
+ const depth=min(thick,sqrt(melt/2))
+ return {Jmm,depth,width:sqrt(2*melt),limit:depth*length*m.uts/sqrt(3)}
+}
+function torque(V,omega,R,k){return k*(V-k*omega)/R}
+function drive(body,force,dt){
+ body.v+=force/body.mass*dt
+ body.x+=body.v*dt
+}
+
+function stock(mat,w,h,d,pos=[0,0,0]){
+ return {mat,pos,a:0,cells:[box(w,h,d)],T:Array(16).fill(20),liquid:Array(16).fill(0),hard:Array(16).fill(materials[mat].H),history:[]}
+}
+const metrics=new WeakMap()
+function stats(p){
+ let prev=metrics.get(p.cells)
+ if(prev?.count===p.cells.length&&prev.mat===p.mat)return prev
+ const b=bounds(p.cells),m=measure(p.cells),M=materials[p.mat]
+ let s={...b,...m,mass:m.V*M.rho*1e-9,count:p.cells.length,mat:p.mat}
+ metrics.set(p.cells,s);return s
+}
+function removeTool(cells,planes){
+ let out=[]
+ for(let c of cells){
+  let remainder=[c],chips=[]
+  for(let [n,h] of planes){
+   let [inside,outside]=split(remainder,n,h)
+   chips.push(...outside);remainder=inside
+   if(!inside.length)break
+  }
+  out.push(...(remainder.length?chips:[c]))
+ }
+ return out
+}
+function cylinder(at,axis,r,depth,steps=24){
+ let u=unit(cross(axis,abs(axis[1])>.9?X:Y)),v=cross(axis,u)
+ let planes=[[axis,dot(axis,at)+depth/2],[mul(axis,-1),depth/2-dot(axis,at)]]
+ for(let i=0;i<steps;i++){
+  let a=2*PI*i/steps,n=add(mul(u,cos(a)),mul(v,sin(a)))
+  planes.push([n,dot(n,at)+r])
+ }
+ return planes
+}
+function bore(p,at,r,axis=Y,depth=2000){
+ let result=removeTool(p.cells,cylinder(at,axis,r,depth))
+ if(!result.length||abs(measure(result).V-measure(p.cells).V)<1e-6)throw Error('加工位置または径を調整してください')
+ p.cells=result
+}
+function bend(p,n,h,degrees){
+ let b=bounds(p.cells),theta=degrees*rad,arc=abs(theta)*b.size[1]*3
+ if(!theta||!arc)return
+ let left=h-arc/2,right=h+arc/2,C=p.cells
+ for(let i=0;i<=12;i++)C=split(C,n,left+i*arc/12).flat()
+ let R=arc/theta
+ p.cells=mapSolid(C,q=>{
+  let x=dot(q,n),y=q[1]-b.mid[1],a=clip(x-left,0,arc)/R,tail=max(0,x-right)
+  if(x<=left)return q
+  return add(add(q,mul(n,left+(R-y)*sin(a)+tail*cos(a)-x)),mul(Y,(R-y)*(1-cos(a))+tail*sin(a)))
+ })
+}
+function forge(p,n,h,workJ){
+ let b=stats(p),m=materials[p.mat]
+ let [a,c]=split(p.cells,n,h),volume=measure(c).V
+ if(volume<.01)throw Error('打点を内側に移動してください')
+ // Uniform equivalent strain in the die. Integrate resistance only where
+ // the die contacts material, so a hot far end cannot soften a cold strike.
+ let flow=0,rest=c
+ for(let i=0;i<p.T.length&&rest.length;i++){
+  let [slab,next]=split(rest,X,b.lo[0]+b.size[0]*(i+1)/p.T.length)
+  flow+=measure(slab).V/volume*(m.ys||m.uts)*clip(1-(p.T[i]-20)/((m.mp||300)-20),.01,1)
+  rest=next
+ }
+ let strain=clip(1000*workJ/(volume*flow),0,1.5)
+ // affine stretch, constant volume, transition at the die entrance
+ let L=max(...c.flat(2).map(q=>dot(n,q)-h)),s=exp(-strain)
+ let e=(1-s)/(1+s)
+ p.cells=a.concat(mapSolid(c,q=>{
+  let x=dot(q,n)-h,y=q[1]-b.mid[1]
+  return add(add(q,mul(n,x*e)),mul(Y,y*(s-1)*x/L))
+ }))
+ return strain
+}
+function diffuse(T,kappa,dx,dt){
+ let count=max(1,Math.ceil(kappa*dt/(dx*dx*.48))),r=kappa*dt/(dx*dx*count)
+ for(let j=0;j<count;j++){
+  let prev=T[0]
+  for(let i=0;i<T.length;i++){
+   let t=T[i];T[i]+=r*(prev+(T[i+1]??t)-2*t);prev=t
+  }
+ }
+}
+// First symmetric eigenmode of a slab with a convective boundary.
+// The amplitude drops out of the time between two specified temperatures.
+function quenchRate(thickness,medium){
+ const m=materials[1],L=thickness*.0005,H=treatment1045.H[medium]/.0254
+ if(!(H>0&&L>0))throw Error('冷却条件を指定してください')
+ let Bi=2*L*H,a=0,b=PI/2
+ for(let i=0;i<45;i++){
+  let x=(a+b)/2
+  if(x*Math.tan(x)>Bi)b=x;else a=x
+ }
+ const D=m.k/(m.rho*m.cp)
+ return 300*D*(a/L)**2/Math.log((800-20)/(500-20))
+}
+function quench(p,medium='water'){
+ if(p.mat===1){
+  let b=stats(p)
+  p.cooling=p.T.map((t,i)=>{
+   if(t<800)return 0
+   let {thickness}=section(p.cells,b.lo[0]+(i+.5)*b.size[0]/p.T.length)
+   if(!thickness)return 0
+   let rate=quenchRate(thickness,medium)
+   // A conservative two-state indicator for hardening potential, not a phase fraction.
+   p.hard[i]=rate>treatment1045.onsetRate?treatment1045.quenchUpperHB:materials[1].H
+   return rate
+  })
+  p.medium=medium
+ }
+ p.T.fill(20);p.liquid?.fill(0)
+}
+function temperedHB(T){
+ let table=[[20,0,treatment1045.quenchUpperHB],...treatment1045.temper,[727,0,materials[1].H]]
+ for(let i=1;i<table.length;i++){
+  let [a,,u]=table[i-1],[b,,v]=table[i]
+  if(T<=b)return u+(v-u)*clip((T-a)/(b-a),0,1)
+ }
+ return materials[1].H
+}
+function temper(p,t){
+ if(p.mat!==1)throw Error('焼戻しは炭素鋼 1045 に対応')
+ p.hard=p.hard.map(h=>min(h,temperedHB(t)))
+ p.T.fill(t);p.liquid?.fill(0)
+}
+function strainScale(p){return 1+(materials[p.mat].alpha||0)*1e-6*(p.T.reduce((a,b)=>a+b)/p.T.length-20)}
+function beam(E,I,L,F,steps=64){
+ let y=0,theta=0,dx=L/steps
+ for(let i=0;i<steps;i++){
+  let dtheta=F*(L-(i+.5)*dx)*dx/(E*I)
+  y+=(theta+dtheta/2)*dx;theta+=dtheta
+ }
+ return y
+}
+function pendulum(s,L,dt){s.omega-=9.80665/L*sin(s.a)*dt;s.a+=s.omega*dt}
+function connection(type,p,q,opt){
+ let m=materials[p.mat],n=materials[q.mat],t=min(stats(p).size[1],stats(q).size[1]),u=min(m.uts,n.uts)
+ let {length,amps,speed,tilt,diameter,stress}=opt
+ let j={type,limit:0,length,width:diameter,depth:t}
+ if(['アーク','MIG','TIG'].includes(type)){
+  if(!m.mp||!n.mp)throw Error('金属を2点選択してください')
+  Object.assign(j,weld({...m,uts:u},amps,speed,tilt,length,t,type==='TIG'?.6:.8,type==='アーク'?24:20))
+ }else if(['ボルト','リベット'].includes(type))j.limit=min(PI*diameter**2/4*stress,diameter*t*u)
+ else if(type==='嵌め合い')j.limit=stress*PI*diameter*length
+ else j.limit=length*diameter*min(u/sqrt(3),stress)
+ return j
+}
+function placedBounds(p){
+ let s=stats(p)
+ return bounds(mapSolid(p.cells,q=>worldPoint(p,add(q,[0,3-s.lo[1],0]))))
+}
+// internal thread, ruled triangle flanks between helical depth samples
+const exterior=new WeakMap()
+
+// Supporting planes of a convex piece. Skip collinear vertices introduced by cuts.
+function planesOf(cell){
+ let planes=[]
+ for(let face of cell){
+  let a=face[0],best=O
+  for(let i=2;i<face.length;i++){
+   let n=cross(sub(face[i-1],a),sub(face[i],a))
+   if(dot(n,n)>dot(best,best))best=n
+  }
+  if(norm(best)<1e-10)continue
+  let n=unit(best);planes.push([n,dot(n,a)])
+ }
+ return planes
+}
+function intersectsBox(a,b){
+ return a.lo.every((v,i)=>v<b.hi[i]-1e-7&&a.hi[i]>b.lo[i]+1e-7)
+}
+// Deposit only the material within the nozzle path that is not already solid.
+function deposit(p,at,angle,length,width,height){
+ if(p.mat!==7)throw Error('ABSを選択してください')
+ if(min(length,width,height)<=0)throw Error('積層寸法を確認してください')
+ let block=mapSolid([box(length,height,width)],v=>add(at,rot(v,angle))),b=bounds(block)
+ let addition=block,supported=false
+ for(let c of p.cells){
+  let a=bounds([c])
+  let touch=abs(a.hi[1]-b.lo[1])<1e-6
+  if(touch||intersectsBox(a,b)){
+   let planes=planesOf(c)
+   if(touch){
+    // A thin slice just under the extrusion footprint must overlap solid material.
+    let contact=mapSolid([box(length,min(height,.001),width)],v=>add([at[0],b.lo[1]-min(height,.001)/2,at[2]],rot(v,angle)))
+    for(let [n,h] of planes)contact=slice(contact,n,h)
+    if(measure(contact).V>1e-9)supported=true
+   }else{
+    let v=measure(addition).V
+    addition=removeTool(addition,planes)
+    if(v-measure(addition).V>1e-7)supported=true
+    if(!addition.length)throw Error('すでに充填されています')
+   }
+  }
+  if(addition.length+p.cells.length>4500)throw Error('積層が複雑すぎます')
+ }
+ if(!supported)throw Error('材料と重なる位置に積層してください')
+ p.cells=p.cells.concat(addition)
+ return measure(addition).V
+}
+function toolFrame(axis){
+ let y=unit(axis),e=abs(y[0])<.85?X:Z,x=unit(sub(e,mul(y,dot(e,y)))),z=cross(x,y)
+ return {local:q=>[dot(x,q),dot(y,q),dot(z,q)],global:q=>add(add(mul(x,q[0]),mul(y,q[1])),mul(z,q[2]))}
+}
+// A thread can only remove material. Intersect each helicoid patch with
+// the pre-cut stock whenever the cylindrical envelope crosses an exterior face.
+function thread(p,at,r,pitch,axis=Y){
+ if(!(pitch>0&&r>0&&norm(axis)>0))throw Error('ねじの寸法・軸を指定してください')
+ let {local,global}=toolFrame(axis)
+ let cells=mapSolid(p.cells,q=>local(sub(q,at)))
+ const n=16,outer=r+pitch*.55,extent=outer/cos(PI/n)
+ let lo=Infinity,hi=-Infinity,pieces=[]
+ for(let c of cells){
+  let b=bounds([c])
+  if([0,2].some(i=>b.lo[i]>=extent||b.hi[i]<=-extent))continue
+  let planes=planesOf(c),a=b.lo[1],d=b.hi[1],ok=true
+  for(let [v,k] of planes){
+   let edge=k+extent*hypot(v[0],v[2])
+   if(abs(v[1])<1e-9){if(edge<0)ok=false}
+   else if(v[1]>0)d=min(d,edge/v[1]);else a=max(a,edge/v[1])
+  }
+  if(!ok||a>=d)continue
+  pieces.push({planes,a,d});lo=min(lo,a);hi=max(hi,d)
+ }
+ let h=hi-lo,layers=Math.ceil(h*4/pitch)
+ if(!pieces.length||layers>180||outer<=pitch)throw Error('ねじピッチと位置を調整してください')
+ let full=pieces.length===1&&pieces[0].planes.every(([v,k])=>max(v[1]*lo,v[1]*hi)+extent*hypot(v[0],v[2])<=k+1e-6)
+ let base=removeTool(cells,cylinder([0,(lo+hi)/2,0],Y,outer,h+1,n))
+ let result=mapSolid(base,q=>add(at,global(q))),surface=result.slice(),wall=[]
+ let vertex=(i,j,shell)=>{
+  let a=(i+.5)*2*PI/n,y=j*h/layers,phase=(y/pitch+i/n)%1
+  let radius=shell?extent:r+pitch*.54*(1-abs(phase*2-1))
+  let q=[cos(a)*radius,lo+y,sin(a)*radius]
+  return full?add(at,global(q)):q
+ }
+ let rings=Array.from({length:layers+1},(_,j)=>Array.from({length:n*2},(_,i)=>vertex(i%n,j,i>=n)))
+ for(let j=0;j<layers;j++)for(let i=0;i<n;i++){
+  let k=(i+1)%n,u=rings[j],v=rings[j+1]
+  let a=u[i],b=u[k],c=v[i],d=v[k],A=u[i+n],B=u[k+n],C=v[i+n],D=v[k+n]
+  let cell=[[a,b,d],[a,d,c],[A,C,D,B],[a,A,B,b],[c,d,D,C],[a,c,C,A],[b,B,D,d]]
+  if(full){
+   result.push(cell)
+   wall.push(cell[0],cell[1],cell[2])
+   if(!j)wall.push(cell[3])
+   if(j===layers-1)wall.push(cell[4])
+  }else for(let piece of pieces){
+   if(piece.d<=a[1]||piece.a>=c[1])continue
+   let patch=cell
+   for(let [axis,h] of piece.planes){
+    patch=half(patch,axis,h)
+    if(!patch)break
+   }
+   if(patch)result.push(...mapSolid([patch],q=>add(at,global(q))))
+   if(result.length>4500)throw Error('ねじ山が複雑すぎます')
+  }
+ }
+ let volume=measure(result).V
+ if(volume<.01||volume>=stats(p).V-1e-5)throw Error('ねじの切れる母材がありません')
+ p.cells=result
+ if(full){surface.push(wall);exterior.set(result,surface)}
+}
+
+// Intersect the two projected convex faces in their common tangent plane.
+// Coordinates are distance along the bead and height along the face.
+function overlapFace(a,b){
+ let area=0,prev=b.at(-1)
+ for(let q of b){area+=prev[0]*q[1]-q[0]*prev[1];prev=q}
+ if(abs(area)<1e-8)return []
+ for(let q of b){
+  let signed=r=>Math.sign(area)*((q[0]-prev[0])*(r[1]-prev[1])-(q[1]-prev[1])*(r[0]-prev[0]))
+  let c=[],p=a.at(-1),d=signed(p)
+  for(let x of a){
+   let e=signed(x)
+   if((d<0)!==(e<0))c.push(add(p,mul(sub(x,p),d/(d-e))))
+   if(e>=0)c.push(x)
+   p=x;d=e
+  }
+  if(c.length<3)return []
+  a=c;prev=q
+ }
+ return a
+}
+function seamFaces(p){
+ let s=stats(p),out=[],cells=[]
+ for(let c of p.cells){
+  let world=c.map(f=>f.map(q=>worldPoint(p,add(q,[0,3-s.lo[1],0]))))
+  let planes=planesOf(world)
+  cells.push({planes,b:bounds([world])})
+  for(let f of world){
+   let n=planesOf([f])[0]?.[0]
+   if(!n||abs(n[1])>.99999)continue
+   out.push({f,n,cell:cells.length-1})
+  }
+ }
+ return {out,cells}
+}
+function outsideSolid(cells,skip,q){
+ return !cells.some(({planes,b},i)=>i!==skip&&q.every((x,k)=>x>=b.lo[k]-1e-7&&x<=b.hi[k]+1e-7)&&planes.every(([n,h])=>dot(q,n)<=h+1e-7))
+}
+function fitWeld(p,q,j){
+ let A=seamFaces(p),B=seamFaces(q),best
+ // Bin normals so small thread patches do not cause an all-pairs search.
+ const key=n=>n.map(v=>round(v*1e5)).join(',')
+ const bins=new Map()
+ for(let f of B.out){
+  let k=key(mul(f.n,-1))
+  if(!bins.has(k))bins.set(k,[])
+  bins.get(k).push(f)
+ }
+ for(let a of A.out){
+  let n=a.n,u=unit(cross(n,Y)),v=cross(u,n),h=dot(n,a.f[0])
+  const project=x=>[dot(u,x),dot(v,x),0]
+  const world=(x,y,d)=>add(add(mul(u,x),mul(v,y)),mul(n,d))
+  for(let b of bins.get(key(n))||[]){
+   let gap=dot(n,b.f[0])-h
+   if(gap< -1e-5||gap>=j.width)continue
+   let poly=overlapFace(a.f.map(project),b.f.map(project))
+   if(!poly.length)continue
+   let bottom=min(...poly.map(x=>x[1])),top=max(...poly.map(x=>x[1]))
+   if(top-bottom<=1e-6)continue
+   // Fit a rectangular weld throat. Sample face heights, preserving
+   // exact full depth and width on rectangular stock.
+   function span(y){
+    let lo=Infinity,hi=-Infinity,prev=poly.at(-1)
+    for(let p of poly){
+     if(abs(y-p[1])<1e-7){lo=min(lo,p[0]);hi=max(hi,p[0])}
+     if((prev[1]<y)!==(p[1]<y)){
+      let x=prev[0]+(p[0]-prev[0])*(y-prev[1])/(p[1]-prev[1])
+      lo=min(lo,x);hi=max(hi,x)
+     }
+     prev=p
+    }
+    return [lo,hi]
+   }
+   let depth=min(j.depth,top-bottom)
+   for(let k=0;k<=12;k++){
+    let y=top-k*(top-bottom-depth)/12
+    let [l,r]=span(y),[l2,r2]=span(y-depth)
+    let start=max(l,l2),end=min(r,r2),len=min(j.length,end-start)
+    if(len<1e-6)continue
+    let x=(start+end)/2
+    let score=len*depth
+    if(best&&score<=best.score+1e-7)continue
+    if(!outsideSolid(A.cells,a.cell,world(x,y-depth/2,h+.0001))||
+       !outsideSolid(B.cells,b.cell,world(x,y-depth/2,h+gap-.0001)))continue
+    best={score,length:len,depth,anchor:world(x,y,h+gap/2),direction:rot(u,-p.a),gap:max(0,gap)}
+   }
+  }
+ }
+ if(!best)throw Error('向かい合う接合面がありません。側面を揃えてください')
+ j.limit*=best.score/(j.length*j.depth)
+ let {score,...seam}=best
+ return Object.assign(j,seam)
+}
+
+// Specific enthalpy relative to 20 °C. The isothermal phase interval stores
+// energy as a liquid fraction, so hitting the solidus alone cannot melt a part.
+function enthalpy(p,i){
+ const m=materials[p.mat]
+ return m.cp*(p.T[i]-20)+(p.liquid?.[i]||0)*1000*(m.latent||0)
+}
+function setEnthalpy(p,i,H){
+ const m=materials[p.mat],L=1000*m.latent,threshold=m.cp*(m.mp-20)
+ if(!p.liquid)p.liquid=Array(p.T.length).fill(0)
+ const liquid=L?clip((H-threshold)/L,0,1):0
+ p.liquid[i]=liquid
+ p.T[i]=liquid>0&&liquid<1?m.mp:20+(H-liquid*L)/m.cp
+}
+function storedHeat(p){
+ let energy=0
+ for(let i=0;i<p.T.length;i++)energy+=enthalpy(p,i)
+ return energy*stats(p).mass/p.T.length
+}
+function addHeat(p,i,joules){
+ setEnthalpy(p,i,enthalpy(p,i)+joules*p.T.length/stats(p).mass)
+}
+function heat(p,target,from=0,to=p.T.length-1){
+ let m=materials[p.mat],initial=storedHeat(p)
+ for(let i=from;i<=to;i++){
+  let E=m.cp*(target-20)+(m.mp&&target>=m.mp?m.latent*1000:0)
+  if(E>enthalpy(p,i))setEnthalpy(p,i,E)
+  if(p.mat===1&&target>=800)p.hard[i]=m.H
+ }
+ p.lastHeat=storedHeat(p)-initial
+ return p.lastHeat
+}
+function thermal(p,dt,air=10){
+ let b=stats(p),m=materials[p.mat],s=b.size,n=p.T.length
+ if(!b.V||dt<=0)return
+ let A=2*(s[0]*s[1]+s[1]*s[2]+s[0]*s[2])*1e-6
+ let dx=max(1e-4,s[0]*.001/n),K=m.k/(m.rho*dx*dx),H=air*A/b.mass
+ if(!p.liquid?.some(x=>x>0)&&(!m.mp||max(...p.T)<m.mp)){
+  diffuse(p.T,m.k/(m.rho*m.cp),dx,dt)
+  let decay=exp(-H*dt/m.cp)
+  for(let i=0;i<n;i++)p.T[i]=20+(p.T[i]-20)*decay
+  return
+ }
+ let steps=max(1,Math.ceil((2*K+H)*dt/(.96*m.cp))),step=dt/steps
+ let E=new Float64Array(n)
+ for(let j=0;j<steps;j++){
+  for(let i=0;i<n;i++){
+   let t=p.T[i]
+   E[i]=enthalpy(p,i)+step*(K*((p.T[i-1]??t)+(p.T[i+1]??t)-2*t)-H*(t-20))
+  }
+  for(let i=0;i<n;i++)setEnthalpy(p,i,E[i])
+ }
+}
+function nearestThermalCell(p,anchor){
+ let s=stats(p),x=rot(sub(anchor,p.pos),-p.a)[0]
+ return clip(Math.floor((x-s.lo[0])/s.size[0]*p.T.length),0,p.T.length-1)
+}
+function exchange(w,j,dt){
+ if(j.broken||!j.anchor||!j.Jmm||!j.depth)return 0
+ let a=w.parts[j.a],b=w.parts[j.b],i=nearestThermalCell(a,j.anchor),k=nearestThermalCell(b,j.anchor)
+ let delta=a.T[i]-b.T[k]
+ if(!delta)return 0
+ let ma=materials[a.mat],mb=materials[b.mat],sa=stats(a),sb=stats(b)
+ let Ca=sa.mass*ma.cp/a.T.length,Cb=sb.mass*mb.cp/b.T.length
+ let C=1/(1/Ca+1/Cb)
+ const area=j.length*j.depth*1e-6
+ let conductance=area/(.0005*(sa.size[0]/a.T.length/ma.k+sb.size[0]/b.T.length/mb.k))
+ let Q=C*delta*(-Math.expm1(-conductance*dt/C))
+ addHeat(a,i,-Q);addHeat(b,k,Q)
+ return Q
+}
+function thermalWorld(w,dt,air=10){
+ for(let p of w.parts)if(max(...p.T)>20.001)thermal(p,dt,air)
+ for(let j of w.links)exchange(w,j,dt)
+}
+
+// Planar rigid parts, in millimetres for drawing, SI for velocities and impulses.
+function center(p){return worldPoint(p,stats(p).com)}
+function moveTo(p,q){
+ let d=sub(q,center(p));d[1]=0;p.pos=add(p.pos,d)
+}
+function rigidIsland(w,id){
+ let set=new Set([id])
+ for(let k=0;k<w.links.length;k++)for(let j of w.links){
+  if(j.broken||['ばね','関節','軸受','歯車'].includes(j.type))continue
+  if(set.has(j.a)||set.has(j.b)){set.add(j.a);set.add(j.b)}
+ }
+ return set
+}
+function displace(w,ids,delta){
+ for(let id of ids)w.parts[id].pos=add(w.parts[id].pos,delta)
+ for(let j of w.links)if(j.anchor&&ids.has(j.a)&&ids.has(j.b))j.anchor=add(j.anchor,delta)
+}
+function spin(w,id,a){
+ let pivot=center(w.parts[id]),ids=rigidIsland(w,id)
+ for(let i of ids){
+  let p=w.parts[i]
+  p.pos=add(pivot,rot(sub(p.pos,pivot),a));p.a+=a
+ }
+ for(let j of w.links)if(j.anchor&&ids.has(j.a)&&ids.has(j.b))j.anchor=add(pivot,rot(sub(j.anchor,pivot),a))
+}
+function jointSetup(w,j){
+ let p=w.parts[j.a],q=w.parts[j.b],d=sub(center(q),center(p))
+ j.rest=norm(d);j.offset=rot(d,-p.a);j.theta=q.a-p.a;j.prev=p.a
+ j.v=0;j.omega=0;j.spring=0
+ if(j.type==='ばね')j.limit=j.k*j.length/1000
+ if(['軸受','関節','歯車'].includes(j.type))j.limit=PI*j.width**2/4*j.k
+}
+function mechanics(w,dt){
+ for(let j of w.links){
+  if(j.broken||!j.offset)continue
+  let p=w.parts[j.a],q=w.parts[j.b],motor=w.elec.find(d=>d.type==='モーター'&&d.mount===j.a)
+  let a=center(p),b=center(q),d=sub(b,a),l=norm(d),s=stats(q),I=s.mass*(s.size[0]**2+s.size[2]**2)*1e-6/12
+  let speed=motor?.omega||0
+  let force=0
+  if(j.type==='ばね'){
+   let k=j.k,ext=(l-j.rest)*.001
+   force=-k*ext
+   let friction=w.friction*9.80665*s.mass
+   j.v+=dt*force/s.mass
+   j.v=Math.sign(j.v)*max(0,abs(j.v)-dt*friction/s.mass)
+   moveTo(q,add(b,mul(unit(d),j.v*dt*1000)));j.spring=ext
+  }else if(j.type==='軸受'||j.type==='関節'){
+   let servo=w.elec.find(d=>d.type==='サーボ'&&d.mount===j.a)
+   if(servo&&live(servo))j.omega=clip((servo.angle*rad-j.angle)/dt,-8.73,8.73)
+   else{
+    j.omega+=dt*(motor?.tau||0)/max(I,1e-7)
+    let resist=(j.type==='軸受'?.002:w.friction)*s.mass*9.80665*j.width*.0005
+    j.omega=Math.sign(j.omega)*max(0,abs(j.omega)-resist*dt/max(I,1e-7))
+   }
+   j.angle+=j.omega*dt
+   force=s.mass*l*.001*j.omega**2
+   q.a=p.a+j.theta+j.angle
+   moveTo(q,add(a,rot(j.offset,p.a+j.angle)))
+  }else if(j.type==='歯車'){
+   let delta=p.a-j.prev+speed*dt;j.prev=p.a
+   j.angle-=delta/j.k;j.omega=-speed/j.k
+   force=abs((motor?.tau||0)*2000/j.width)
+   q.a=j.theta+j.prev+j.angle-(p.a-(j.base??=p.a))
+   moveTo(q,b)
+  }
+  j.force=force
+  if(abs(force)>j.limit)j.broken=true
+ }
+}
+function meltStep(w,dt){
+ for(let p of w.parts){
+  let m=materials[p.mat]
+  if(!m.mp||!p.liquid?.some(x=>x>=1)){p.meltClock=0;continue}
+  p.meltClock=(p.meltClock||0)+dt
+  if(p.meltClock<2||p.pool)continue
+  // Loss of section support in an unconfined melt. Catch tray fills from bottom.
+  let b=stats(p),area=b.size[0]*b.size[2]
+  if(min(...p.liquid)>=1){
+   let h=min(b.size[1],2),side=sqrt(b.V/h)
+   p.cells=[box(side,h,side)];p.pool=true
+  }else{
+   let i=p.liquid.findIndex(f=>f>=1),x=b.lo[0]+b.size[0]*i/16
+   let before=slice(p.cells,X,x),after=slice(p.cells,[-1,0,0],-x-b.size[0]/16)
+   let V=b.V-measure(before).V-measure(after).V
+   if(V>0){
+    let drop=stock(p.mat,sqrt(V/2),2,sqrt(V/2),worldPoint(p,[x,0,b.hi[2]+sqrt(V/2)]))
+    drop.pool=true;drop.T.fill(p.T[i]);drop.liquid.fill(1);w.parts.push(drop)
+    p.cells=before.concat(after);p.T[i]=20;p.liquid[i]=0
+   }
+  }
+  p.meltClock=0
+ }
+}
+
+// Sections normal to local X. Integrate area, first and second moments in YZ.
+function section(cells,x){
+ let area=0,moment=0,inertia=0,lo=Infinity,hi=-Infinity
+ for(let cell of cells){
+  let points=[]
+  for(let f of cell){
+   let a=f.at(-1)
+   for(let b of f){
+    if((a[0]<x)!==(b[0]<x)){
+     const t=(x-a[0])/(b[0]-a[0])
+     let y=a[1]+(b[1]-a[1])*t,z=a[2]+(b[2]-a[2])*t
+     if(!points.some(q=>abs(q[0]-y)<1e-6&&abs(q[1]-z)<1e-6))points.push([y,z])
+    }
+    a=b
+   }
+  }
+  if(points.length<3)continue
+  let yc=0,zc=0
+  for(let [y,z] of points){yc+=y;zc+=z;lo=min(lo,y);hi=max(hi,y)}
+  yc/=points.length;zc/=points.length
+  points.sort((a,b)=>Math.atan2(a[1]-zc,a[0]-yc)-Math.atan2(b[1]-zc,b[0]-yc))
+  let [u,v]=points.at(-1)
+  for(let [y,z] of points){
+   let a=u*z-v*y
+   area+=a/2;moment+=a*(u+y)/6;inertia+=a*(u*u+u*y+y*y)/12;u=y;v=z
+  }
+ }
+ if(area<1e-9)return {I:0,Z:0,area:0}
+ let cy=moment/area,I=max(0,inertia-area*cy*cy)
+ return {I,Z:I/max(hi-cy,cy-lo),area,thickness:hi-lo}
+}
+const strengths=new WeakMap()
+function capacity(p){
+ let cached=strengths.get(p.cells)
+ if(cached)return cached
+ let {size:[L,h,b],lo}=stats(p),m=materials[p.mat],E=m.E*1000
+ let dx=L/48,compliance=0,critical=Infinity,fracture=lo[0]+dx/2
+ for(let i=0;i<48;i++){
+  let x=(i+.5)*dx,{I,Z}=section(p.cells,x+lo[0])
+  let k=Z/(L-x)
+  if(k<critical){critical=k;fracture=x+lo[0]}
+  if(I>0)compliance+=(L-x)**2*dx/(E*I)
+ }
+ let result={compliance,fracture,limit:m.uts*critical,yield:(m.ys||m.uts)*critical,E}
+ strengths.set(p.cells,result)
+ return result
+}
+function dividePart(w,id,n,h,kerf=1){
+ let p=w.parts[id],old=stats(p),q=cut(p,n,h,kerf),next=w.parts.length
+ w.parts.push(q)
+ // Map material coordinates of mounted fixtures and thermocouple samples to both pieces.
+ for(let e of w.elec.filter(d=>d.mount===id)){
+  let pos=add(e.pos,old.mid)
+  if(dot(pos,n)>h)e.mount=next
+  e.pos=sub(pos,stats(w.parts[e.mount]).mid)
+ }
+ for(let j of w.links)if(j.anchor&&dot(rot(sub(j.anchor,p.pos),-p.a),n)>h){
+  if(j.a===id)j.a=next
+  if(j.b===id)j.b=next
+ }
+ for(let a of w.axles)if(a.part===id&&dot(n,[a.x,old.mid[1],old.mid[2]])>h)a.part=next
+ for(let key of ['T','hard','liquid','cooling']){
+  let field=p[key];if(!field)continue
+  for(let a of [p,q]){
+   let s=stats(a)
+   a[key]=field.map((_,i)=>field[clip(Math.floor((s.lo[0]+(i+.5)*s.size[0]/16-old.lo[0])*16/old.size[0]),0,15)])
+  }
+ }
+ return q
+}
+function stressTest(w,id,F){
+ let {group}=assembly(w,id),limit=Infinity,weak=null,deflection=0
+ for(let i of group){
+  let b=capacity(w.parts[i])
+  deflection+=b.compliance*F
+  if(b.limit<limit){weak=i;limit=b.limit}
+ }
+ for(let j of w.links)if(!j.broken&&group.has(j.a)&&j.limit<limit){weak=j;limit=j.limit}
+ if(F>=limit){
+  if(typeof weak==='number'){
+   let p=w.parts[weak],q=dividePart(w,weak,X,capacity(p).fracture,0)
+   q.pos=add(q.pos,rot([5,0,0],p.a));p.history.push('破断');q.history.push('破断')
+  }else weak.broken=true
+ }else{
+  let b=capacity(w.parts[id])
+  if(F>b.yield)bend(w.parts[id],X,b.fracture,(F/b.yield-1)*15)
+ }
+ w.lastTest={limit,F,deflection,broken:F>=limit}
+ return w.lastTest
+}
+
+// AVR registers r16..r31. Loop body is re-entered at each sampling instant.
+const ports={radio:16,adc:20,uart:24,i2c:25,spi:26,read:0}
+function compile(code){
+ const rom=[],vars=new Map()
+ const emit=(ins,d,r)=>rom.push(ins|(d<<4)|(r&15)|((r&16)<<5))
+ function expr(str,d){
+  let pair=str.replace(/\s/g,'').match(/^(.+?)([+\-&|^])([^+\-&|^]+)$/)
+  if(d>=32)throw Error('レジスタ不足')
+  if(pair){
+   expr(pair[1],d);expr(pair[3],d+1)
+   emit({'+':0x0c00,'-':0x1800,'&':0x2000,'|':0x2800,'^':0x2400}[pair[2]],d,d+1)
+   return
+  }
+  str=str.trim()
+  if(vars.has(str)){emit(0x2c00,d,vars.get(str));return}
+  let m=str.match(/^(radio|adc|uart|i2c|spi|read)\((\d+)\)$/)
+  if(m){
+   let a=ports[m[1]]+Number(m[2])
+   if(a>63)throw Error('入力ポート範囲外')
+   rom.push(0xb000|(d<<4)|((a&48)<<5)|(a&15));return
+  }
+  let k=Number(str)
+  if(!/^\d+$/.test(str)||k>255)throw Error('値または式を確認 '+str)
+  rom.push(0xe000|((d-16)<<4)|((k&240)<<4)|(k&15))
+ }
+ for(let row of code.replace(/\/\/[^\n]*/g,'').split(/[;\n]/)){
+  row=row.trim();if(!row)continue
+  let m=row.match(/^(?:let )?(\w+)\s*=\s*(.*)$/)
+  if(m){
+   // Evaluate assignments above all live variables before committing the result.
+   let scratch=16+vars.size
+   expr(m[2],scratch)
+   if(vars.has(m[1]))emit(0x2c00,vars.get(m[1]),scratch)
+   else vars.set(m[1],scratch)
+   continue
+  }
+  let guard=row.match(/^if\s*\((.+?)\s*(>=|<=|==|!=|<|>)\s*(.+?)\)\s*(\w+\(.*)$/)
+  if(guard)row=guard[4]
+  m=row.match(/^(pwm|servo|gpio|uart|i2c|spi|radio)\(\s*(\d+)\s*,\s*(.+)\)$/)
+  if(!m)throw Error('命令エラー '+row)
+  let a=(ports[m[1]]||0)+Number(m[2]),d=16+vars.size
+  if(a>63)throw Error('出力ポート範囲外')
+  let jump
+  if(guard){
+   let op=guard[2],swap=op==='>'||op==='<='
+   expr(guard[swap?3:1],d);expr(guard[swap?1:3],d+1)
+   emit(0x1400,d,d+1)
+   jump=rom.length
+   rom.push({'<':0xf400,'>':0xf400,'>=':0xf000,'<=':0xf000,'==':0xf401,'!=':0xf001}[op])
+  }
+  expr(m[3],d)
+  rom.push(0xb800|(d<<4)|((a&48)<<5)|(a&15))
+  if(guard)rom[jump]|=(rom.length-jump-1)<<3
+ }
+ if(rom.length>2047)throw Error('プログラムが長すぎます')
+ rom.push(0xc000|((-rom.length-1)&4095))
+ return rom
+}
+function cpu(rom,io,inputs=io){
+ let r=new Uint8Array(32),flags=0
+ for(let pc=0;pc<rom.length;pc++){
+  let w=rom[pc],d=(w>>4)&31,s=(w&15)|((w>>5)&16),a=(w&15)|((w>>5)&48)
+  if((w&0xf000)===0xe000)r[d|16]=(w&15)|((w>>4)&240)
+  else if((w&0xf800)===0xb800)io[a]=r[d]
+  else if((w&0xf800)===0xb000)r[d]=inputs[a]||0
+  else if((w&0xf000)===0xc000){if(pc+1+((w<<20)>>20)!==0)throw Error('RJMP');break}
+  else if((w&0xf800)===0xf000){
+   if(!!(flags&(1<<(w&7)))!==!!(w&1024))pc+=(w>>3)&127
+  }
+  else switch(w&0xfc00){
+   case 0x1400:flags=(r[d]<r[s]?1:0)|(r[d]===r[s]?2:0);break
+   case 0x0c00:r[d]+=r[s];break
+   case 0x1800:r[d]-=r[s];break
+   case 0x2000:r[d]&=r[s];break
+   case 0x2400:r[d]^=r[s];break
+   case 0x2800:r[d]|=r[s];break
+   case 0x2c00:r[d]=r[s];break
+   default:throw Error('opcode')
+  }
+ }
+ return io
+}
+function linear(A){
+ const n=A.length
+ for(let i=0;i<n;i++){
+  let j=i
+  for(let k=i+1;k<n;k++)if(abs(A[k][i])>abs(A[j][i]))j=k
+  let p=A[j];A[j]=A[i];A[i]=p
+  for(let k=i+1;k<n;k++){
+   let row=A[k],scale=row[i]/p[i]
+   if(!scale)continue
+   for(let l=i;l<=n;l++)row[l]-=p[l]*scale
+  }
+ }
+ let x=new Float64Array(n)
+ for(let i=n-1;i>=0;i--){
+  let v=A[i][n]
+  for(let j=i+1;j<n;j++)v-=A[i][j]*x[j]
+  x[i]=v/A[i][i]
+ }
+ return x
+}
+const devices={
+ '電池':[5,'V'], 'スイッチ':[1,'1=閉'], '抵抗':[220,'Ω'], LED:[2,'Vf'], 'コンデンサ':[100,'µF'], 'コイル':[50,'mH'], 'ダイオード':[.7,'Vf'], 'NPN':[100,'β'], 'モーター':[4,'Ω'], 'サーボ':[180,'°'], 'AVR':[5,'V'], '無線':[1,'ch'], 'カメラ':[128,'px'], '液晶':[2000,'kbps'], '温度計':[10,'mV/°C'], '回転計':[10,'mV/(rad/s)'], '導線':[.02,'Ω'], GPIO:[5,'V'],UART:[9600,'baud'],I2C:[100,'kHz'],SPI:[1000,'kHz']
+}
+function component(type,a=1,b=0,c=0,value=devices[type][0]){
+ return {type,a,b,c,value,T:20,I:0,U:0,burn:false,angle:0,omega:0}
+}
+function circuit(parts,dt,io=[],sense={},maxIterations=16){
+ const nodes=[...new Set(parts.flatMap(p=>[p.a,p.b,...(p.type==='NPN'?[p.c]:[])]))].filter(n=>n!==0)
+ const n=nodes.length,idx=Object.fromEntries(nodes.map((v,i)=>[v,i]))
+ let V=[0],edges,nonlinear=parts.some(p=>['LED','ダイオード','NPN'].includes(p.type))
+ let converged=false
+ for(let iteration=0;iteration<maxIterations;iteration++){
+  let A=Array.from({length:n},(_,i)=>{let row=new Float64Array(n+1);row[i]=1e-10;return row})
+  edges=[]
+  function stamp(a,b,g,i,p){
+   let x=idx[a],y=idx[b]
+   if(a){A[x][x]+=g;A[x][n]-=i;if(b)A[x][y]-=g}
+   if(b){A[y][y]+=g;A[y][n]+=i;if(a)A[y][x]-=g}
+   if(p)edges.push({p,g,i})
+  }
+  for(let p of parts){
+   let {a,b,c,value:k,type}=p,R=max(k,1e-6),g=0,i=0
+   let u=(V[a]||0)-(V[b]||0),gm=0
+   if(!p.burn)switch(type){
+    case '電池':g=4;i=-k*g;break
+    case 'スイッチ':g=k?20:0;break
+    case '抵抗':case '導線':g=1/R;break
+    case 'コンデンサ':g=k*1e-6/dt;i=-g*p.U;break
+    case 'コイル':g=dt/(R*.001);i=p.I;break
+    case 'LED':case 'ダイオード':if(u>k){g=type==='LED'?.1:1;i=-k*g}break
+    case 'NPN':{
+     let vbe=(V[c]||0)-(V[b]||0)
+     if(vbe>.65){
+      stamp(c,b,.01,-.0065)
+      let Ic=k*(vbe-.65)*.01
+      if(u<.2*Ic)g=5
+      else{
+       // VCCS derivative in the collector and emitter KCL rows.
+       gm=k*.01;i=-gm*.65
+       if(a){if(c)A[idx[a]][idx[c]]+=gm;if(b)A[idx[a]][idx[b]]-=gm}
+       if(b){if(c)A[idx[b]][idx[c]]-=gm;A[idx[b]][idx[b]]+=gm}
+      }
+     }break
+    }
+    case 'GPIO':g=1/25;i=-g*k*(io[c]?1:0);break
+    case 'モーター':{
+     let duty=c?(io[c]||0)/255:1
+     g=duty*duty/R;i=-.03*p.omega*duty/R;break
+    }
+    case '温度計':case '回転計':g=.01;i=-g*k*.001*(type==='温度計'?sense.T||0:sense.omega||0);break
+    case 'サーボ':g=.02;break
+    default:g=.005
+   }
+   stamp(a,b,g,i,p)
+   if(gm)edges.at(-1).gm=gm
+  }
+  let r=linear(A),diff=0
+  nodes.forEach((v,i)=>{diff=max(diff,abs((V[v]||0)-r[i]));V[v]=r[i]})
+  if(!Number.isFinite(diff))break
+  if(!nonlinear||diff<1e-7){converged=true;break}
+ }
+ if(!converged)throw Error('回路が収束しません。配線と素子の値を確認してください')
+ for(let {p,g,i,gm} of edges){
+  p.U=V[p.a]-V[p.b];p.I=g*p.U+i+(gm?gm*(V[p.c]-V[p.b]):0)
+  let P=max(0,p.U*p.I)
+  if(p.type==='モーター'){
+   let d=p.c?(io[p.c]||0)/255:1
+   p.tau=p.burn?0:torque(p.U*d,p.omega,max(.01,p.value),.03)
+   P=(p.tau/.03)**2*p.value
+  }
+  if(p.type==='サーボ'&&p.U>3&&!p.burn){
+   let target=((io[p.c]??128)/255-.5)*p.value
+   p.angle+=clip(target-p.angle,-500*dt,500*dt)
+  }
+  if(p.type==='NPN'&&!p.burn){
+   let Vbe=V[p.c]-V[p.b]
+   p.Ib=max(0,(Vbe-.65)*.01)
+   P+=p.Ib*Vbe
+  }
+  if(p.type==='電池')P=p.I*p.I*.25
+  let led=p.type==='LED',Rth=led?500:200,C=led?.002:.1
+  if(!['コイル','コンデンサ','温度計','回転計'].includes(p.type)){
+   p.T+=(P-(p.T-20)/Rth)*dt/C
+   if(led&&p.I>.001&&p.I<.03)p.lit=true
+   if(led&&p.lit&&abs(p.I)<1e-6&&parts.some(e=>e.type==='スイッチ'&&!e.value))p.sawOpen=true
+   if(led&&p.I>=.03)p.overcurrent=true
+   if(p.T>150)p.burn=true
+  }
+ }
+ return V
+}
+// Virtual breakout modules. Master writes TX latch, RX receives the module's ADC sample.
+function busTick(w,dt){
+ for(let p of w.elec){
+  let port={UART:24,I2C:25,SPI:26}[p.type]
+  if(port===undefined||!live(p))continue
+  if(p.pending){
+   p.pending.seconds-=dt
+   if(p.pending.seconds<=0){
+    p.data=p.pending.byte
+    p.rx=p.pending.rx
+    p.transfers=(p.transfers||0)+1
+    p.pending=null
+   }
+  }
+  w.io[port]=p.rx||0
+ }
+}
+function busSend(w){
+ for(let p of w.elec){
+  let port={UART:24,I2C:25,SPI:26}[p.type]
+  if(port===undefined||!live(p)||p.pending)continue
+  let bits=p.type==='I2C'?18:p.type==='UART'?10:8
+  let rate=p.value*(p.type==='UART'?1:1000)
+  p.pending={seconds:bits/rate,byte:w.io[port]||0,rx:clip(round((w.volts[p.c]||0)*51),0,255)}
+ }
+}
+
+function scene(){
+ return {parts:[stock(0,320,16,150)],links:[],elec:[],code:'pwm(3, 150);\nservo(4, 128);',rom:[],io:[],volts:[],time:0,load:0,car:{x:1.65,z:1.4,v:0,a:0,travel:0},axles:[],gear:3,radius:35,friction:.65,channel:1,latency:40,scope:[],frames:0,video:{}}
+}
+const worldPoint=(p,q)=>add(p.pos,rot(q,p.a))
+function assembly(w,id=0){
+ const group=new Set([id])
+ for(let i=0;i<w.links.length;i++)for(let j of w.links){
+  if(j.broken||(!group.has(j.a)&&!group.has(j.b)))continue
+  group.add(j.a);group.add(j.b)
+ }
+ let mass=0,com=O
+ for(let k of group){
+  let p=w.parts[k],s=stats(p)
+  mass+=s.mass;com=add(com,mul(worldPoint(p,s.com),s.mass))
+ }
+ return {group,mass,com:mul(com,1/(mass||1))}
+}
+function axle(w,part,x,role){
+ if(!['操舵','駆動','従動'].includes(role))throw Error('車軸の種類が不明です')
+ let b=stats(w.parts[part])
+ if(x<b.lo[0]||x>b.hi[0])throw Error('車軸の位置を部材の範囲内にしてください')
+ w.axles.push({part,x,role})
+}
+function mount(w,d,part=0){
+ d.mount=part
+ let siblings=w.elec.filter(x=>x.mount===part).length
+ d.pos=[(siblings%4-1.5)*55,0,(Math.floor(siblings/4)-.5)*45]
+ w.elec.push(d)
+}
+function live(p){return p&&!p.burn&&p.U>=3}
+function runBoard(w,keys,dt){
+ const find=t=>w.elec.find(e=>e.type===t&&live(e))
+ let mcu=find('AVR'),radio=find('無線')
+ if(mcu){
+  let io=w.io
+  if(radio?.value===w.channel){
+   io[16]=(keys.up||keys.down)?255:0;io[17]=keys.left?25:keys.right?230:128;io[18]=keys.down?255:0
+  }else{io[16]=io[18]=0;io[17]=128}
+  for(let i=0;i<4;i++)io[20+i]=clip(round((w.volts[i+1]||0)*51),0,255)
+  busTick(w,dt);cpu(w.rom,io,io.slice());busSend(w)
+ }else w.io=[]
+ let motors=w.elec.filter(e=>e.type==='モーター')
+ w.volts=circuit(w.elec,dt,w.io,{T:max(...w.parts[0].T),omega:motors[0]?.omega})
+ return {motors,servo:find('サーボ'),radio:find('無線'),camera:find('カメラ'),lcd:find('液晶')}
+}
+function propagate(w,dt,keys={},rolling=false){
+ w.time+=dt
+ let {motors,servo,radio,camera,lcd}=runBoard(w,keys,dt)
+ let car=w.car,r=w.radius*.001,G=w.gear
+ if(rolling){
+  let {mass,group}=assembly(w)
+  let F=0,axles=w.axles.filter(a=>group.has(a.part))
+  let coords=axles.map(a=>worldPoint(w.parts[a.part],[a.x,0,stats(w.parts[a.part]).mid[2]])[0])
+  let L=max(...coords)-min(...coords),onWheels=L>0&&axles.some(a=>a.role==='駆動')
+  // 2 rubber wheels per axle, 24 mm tread, inner radius 61% of outer
+  mass+=axles.length*2*PI*r*r*(1-.61**2)*.024*materials[8].rho
+  let steering=axles.some(a=>a.role==='操舵')&&group.has(servo?.mount)?servo.angle:0
+  car.steering=clip(steering,-35,35)
+  for(let m of motors)if(onWheels&&group.has(m.mount)&&!w.parts[m.mount].broken){
+   F+=m.tau*G/r*(w.io[18]? -1:1);m.omega=car.v*G/r*(w.io[18]? -1:1)
+  }
+  let mu=w.friction*mass*9.80665
+  car.v+=clip(F,-mu,mu)/mass*dt
+  car.v=Math.sign(car.v)*max(0,abs(car.v)-.015*9.80665*dt)
+  car.a+=car.v*Math.tan(car.steering*rad)/max(.001,L*.001)*dt
+  let nx=car.x+sin(car.a)*car.v*dt,nz=car.z-cos(car.a)*car.v*dt
+  if(abs(nx)>3.7||abs(nz)>3.7||(abs(nx)<.95&&abs(nz)<.55)||(abs(nx)>2.68&&abs(nz+2.2)<.57)){car.v=0}
+  else{car.x=nx;car.z=nz;car.travel+=abs(car.v)*dt}
+ }else for(let m of motors)m.omega+=dt*(m.tau-.00002*m.omega)/.0001
+ for(let m of motors)m.angle+=m.omega*dt
+ if(!rolling)mechanics(w,dt)
+ return {radio,camera,lcd}
+}
+function transmit(w,link,stream,shoot){
+ let {radio,camera,lcd}=link
+ if(!live(camera)||!live(radio)||!live(lcd)||radio.value!==w.channel){stream.next=null;stream.image=null;return}
+ if(stream.next&&w.time>=stream.due){stream.image=stream.next;stream.next=null;w.frames++}
+ if(!stream.next){
+  let width=clip(round(camera.value),32,320),height=round(width*9/16)
+  let frame=shoot(width,height)
+  let bytes=new Uint16Array(width*height)
+  for(let i=0;i<bytes.length;i++){
+   let c=frame[i];bytes[i]=((c&248)<<8)|((c>>5)&2016)|((c>>19)&31)
+  }
+  stream.next={width,height,bytes}
+  stream.delay=w.latency/1000+bytes.byteLength*8/(max(1,lcd.value)*1000)
+  stream.due=w.time+stream.delay
+ }
+}
+function decodeFrame(frame,pixels){
+ for(let i=0;i<frame.bytes.length;i++){
+  let c=frame.bytes[i];pixels[i]=0xff000000|((c&31)<<19)|((c&2016)<<5)|((c>>8)&248)
+ }
+}
+// Geometry arrays and transmitted frames are immutable once published.
+// Avoid serializing millions of repeated vertex coordinates on each edit.
+function snapshot(w){
+ const {parts,video,...rest}=w
+ const next=structuredClone({...rest,parts:parts.map(({cells,...fields})=>fields)})
+ for(let i=0;i<parts.length;i++)next.parts[i].cells=parts[i].cells
+ next.video={...video}
+ return next
+}
+function serialize(w){
+ return JSON.stringify({format:1,w},(key,v)=>v instanceof Uint16Array?Array.from(v):v)
+}
+function restore(s){
+ let d=JSON.parse(s)
+ if(d.format!==1||!d.w.parts.length)throw Error('設計データの形式が違います')
+ d.w.video??={}
+ for(let f of [d.w.video.image,d.w.video.next])if(f)f.bytes=new Uint16Array(f.bytes)
+ for(let p of d.w.parts)if(!(stats(p).mass>0))throw Error('無効な形状')
+ return d.w
+}
+function moduleOf(w,id){
+ let ids=[...assembly(w,id).group],remap=k=>ids.indexOf(k)
+ let parts=ids.map(i=>w.parts[i])
+ let links=w.links.filter(j=>!j.broken&&ids.includes(j.a)&&ids.includes(j.b)).map(j=>({...j,a:remap(j.a),b:remap(j.b)}))
+ let elec=w.elec.filter(e=>ids.includes(e.mount)).map(e=>({...e,mount:remap(e.mount)}))
+ let axles=w.axles.filter(a=>ids.includes(a.part)).map(a=>({...a,part:remap(a.part)}))
+ return structuredClone({parts,links,elec,axles})
+}
+function appendModule(w,m,delta){
+ let start=w.parts.length
+ let {parts,links,elec,axles}=structuredClone(m)
+ for(let p of parts){p.pos=add(p.pos,delta);w.parts.push(p)}
+ for(let j of links){
+  j.a+=start;j.b+=start
+  if(j.anchor)j.anchor=add(j.anchor,delta)
+  w.links.push(j)
+ }
+ for(let e of elec){e.mount+=start;w.elec.push(e)}
+ for(let a of axles){a.part+=start;w.axles.push(a)}
+ return start
+}
+
+const ink=0x26323e,metal=0x899eae,orange=0xf77e32,white=0xe4eced
+const pack=(r,g,b)=>0xff000000|clip(r|0,0,255)|(clip(g|0,0,255)<<8)|(clip(b|0,0,255)<<16)
+function tint(c,f=1,h=0){
+ return pack((c>>16)*f+h,((c>>8)&255)*f+h,(c&255)*f+h)
+}
+function raster(W,H,pixels=new Uint32Array(W*H)){
+ let zbuf=new Float32Array(W*H),ids=new Int32Array(W*H)
+ let eye,u,v,f,lens,cx=W/2,cy=H/2,id=0
+ function look(at,target,fov=48){
+  eye=at;f=unit(sub(target,eye));u=unit(cross(f,Y));v=cross(f,u)
+  lens=H/(2*Math.tan(fov*rad/2))
+  zbuf.fill(0);pixels.fill(tint(ink));ids.fill(0)
+ }
+ function project(q){
+  let x=q[0]-eye[0],y=q[1]-eye[1],h=q[2]-eye[2],z=1/(x*f[0]+y*f[1]+h*f[2])
+  return [cx+(x*u[0]+y*u[1]+h*u[2])*lens*z,cy+(x*v[0]+y*v[1]+h*v[2])*lens*z,z]
+ }
+ function ray(x,y,h){
+  let D=add(f,add(mul(u,(x-cx)/lens),mul(v,(y-cy)/lens)))
+  return add(eye,mul(D,(h-eye[1])/D[1]))
+ }
+ function tri(a,b,c,col){
+  if(a[1]>b[1]){let t=a;a=b;b=t}
+  if(b[1]>c[1]){let t=c;c=b;b=t}
+  if(a[1]>b[1]){let t=a;a=b;b=t}
+  let y0=max(0,Math.ceil(a[1]-.5)),y1=min(H,Math.ceil(c[1]-.5))
+  if(y0>=y1)return
+  let dy=c[1]-a[1],ax=(c[0]-a[0])/dy,az=(c[2]-a[2])/dy
+  for(let y=y0;y<y1;y++){
+   let h=y+.5,up=h<b[1],q=up?a:b,r=up?b:c,k=(h-q[1])/(r[1]-q[1])
+   let L=a[0]+(h-a[1])*ax,R=q[0]+k*(r[0]-q[0]),l=a[2]+(h-a[1])*az,s=q[2]+k*(r[2]-q[2])
+   if(R<L){let t=L;L=R;R=t;t=l;l=s;s=t}
+   let x=max(0,Math.ceil(L-.5)),end=min(W,Math.ceil(R-.5))
+   let dz=(s-l)/(R-L),z=l+(x+.5-L)*dz
+   for(let i=y*W+x,stop=y*W+end;i<stop;i++,z+=dz){
+    if(z>zbuf[i]){zbuf[i]=z;pixels[i]=col;ids[i]=id}
+   }
+  }
+ }
+ function face(F,color,shiny=false){
+  let a=F[0],n=cross(sub(F[1],a),sub(F[2],a))
+  if(dot(n,sub(eye,a))<=0)return
+  n=unit(n)
+  let L=.63+.4*n[1]-.18*n[0]+.13*n[2],hot=0
+  if(shiny){
+   let refl=unit(add(unit(sub(eye,mean(F))),[-.35,.85,-.35]))
+   hot=65*max(0,dot(n,refl))**12
+  }
+  let col=tint(color,L,hot)
+  let clipped=false
+  for(let q of F)if((q[0]-eye[0])*f[0]+(q[1]-eye[1])*f[1]+(q[2]-eye[2])*f[2]<3){clipped=true;break}
+  if(clipped){
+   let next=[],prev=F.at(-1),pd=dot(sub(prev,eye),f)-3
+   for(let q of F){
+    let d=dot(sub(q,eye),f)-3
+    if((d>=0)!==(pd>=0))next.push(add(prev,mul(sub(q,prev),pd/(pd-d))))
+    if(d>=0)next.push(q)
+    prev=q;pd=d
+   }
+   F=next
+  }
+  let A=F.map(project)
+  for(let i=2;i<A.length;i++)tri(A[0],A[i-1],A[i],col)
+ }
+ function solid(cells,color,fn=x=>x,shine=false){
+  const transform=cells.length<10?fn:(()=>{
+   let vertices=new Map()
+   return p=>{
+    let q=vertices.get(p)
+    if(!q){q=fn(p);vertices.set(p,q)}
+    return q
+   }
+  })()
+  for(let c of cells)for(let F of c)face(F.map(transform),color,shine)
+ }
+ function block(x,y,z,w,h,d,col,fn){
+  solid([box(w,h,d,[x,y,z])],col,fn)
+ }
+ function rod(p,q,r,color,k=12,fn=a=>a){
+  let n=unit(sub(q,p)),i=mul(unit(cross(n,abs(n[1])<.9?Y:X)),r),j=cross(n,i)
+  let A=[],B=[]
+  for(let l=0;l<k;l++){
+   let a=l*2*PI/k,t=add(mul(i,cos(a)),mul(j,sin(a)))
+   A.push(fn(add(p,t)));B.push(fn(add(q,t)))
+  }
+  for(let l=0;l<k;l++){let s=(l+1)%k;face([A[l],A[s],B[s],B[l]],color,true)}
+  face(A.reverse(),color);face(B,color)
+ }
+ function line(p,q,color,width=1){
+  let [x,y,z]=project(p),[r,s,t]=project(q)
+  if(min(z,t)<=0)return
+  let steps=min(5000,Math.ceil(max(abs(x-r),abs(y-s))))
+  for(let i=0;i<=steps;i++){
+   let m=i/(steps||1),a=round(x+(r-x)*m),b=round(y+(s-y)*m)
+   if(a>=0&&a<W-width&&b>=0&&b<H-width)for(let j=0;j<width;j++)for(let k=0;k<width;k++){
+    let ix=(b+j)*W+a+k
+    if(zbuf[ix]<(z+(t-z)*m)*1.001)pixels[ix]=tint(color)
+   }
+  }
+ }
+ function save(buff){
+  if(!buff)return [zbuf.slice(),pixels.slice(),ids.slice()]
+  buff[0].set(zbuf);buff[1].set(pixels);buff[2].set(ids)
+  return buff
+ }
+ function load(buff){zbuf.set(buff[0]);pixels.set(buff[1]);ids.set(buff[2])}
+ function pick(x,y){
+  let inv=zbuf[Math.floor(y)*W+Math.floor(x)]
+  if(!(inv>0))return null
+  let direction=add(f,add(mul(u,(Math.floor(x)+.5-cx)/lens),mul(v,(Math.floor(y)+.5-cy)/lens)))
+  return add(eye,mul(direction,1/inv))
+ }
+ return {W,H,pixels,ids,look,project,ray,pick,face,solid,block,rod,line,save,load,select:i=>id=i}
+}
+let workshopFaces
+function simpleRoom(g){
+ if(!workshopFaces){
+  let batch=[]
+  room({select(){},block(x,y,z,w,h,d,c){
+   for(let f of box(w,h,d,[x,y,z]))batch.push([f,c])
+  }},false)
+  workshopFaces=batch
+ }
+ g.select(0)
+ for(let [f,c] of workshopFaces)g.face(f,c)
+}
+function room(g,detail=true){
+ const {block:B,rod:R,line:L}=g
+ g.select(0)
+ B(0,-880,0,8200,60,8200,0x68727b)
+ for(let x=-4000;x<=4000;x+=500){
+  B(x,-849,0,3,1,8000,0x454f57);B(0,-849,x,8000,1,3,0x454f57)
+ }
+ for(let s of [-1,1]){
+  B(0,700,s*4050,8100,3100,100,0xb1c0c3)
+  B(s*4050,700,0,100,3100,8100,0x96a8b2)
+  B(0,-320,s*3990,8000,1060,30,0x355367)
+  B(s*3990,-320,0,30,1060,8000,0x355367)
+  B(0,235,s*3990,8000,45,30,orange)
+  B(s*3990,235,0,30,45,8000,orange)
+  B(s*1200,-847,0,40,2,7300,0xf3c965)
+  for(let x=-3000;x<=3000;x+=1500){
+   B(x,1100,s*3985,1310,1150,40,ink)
+   for(let i of [-1,1])B(x+i*316,1100,s*3955,596,1060,35,0xd1efff)
+   B(s*3940,600,x,100,3000,100,0x495563)
+  }
+  for(let i of [-1,1])B(i*700,-442,s*325,75,805,75,ink)
+  B(s*3320,-310,-2200,920,1080,750,s>0?orange:0x237678)
+  for(let i=0;i<6;i++){
+   B(s*3320,-730+i*160,-1815,840,130,38,ink)
+   B(s*3320,-713+i*160,-1790,400,25,20,metal)
+  }
+ }
+ B(0,2300,0,8000,50,8000,0x64737d)
+ for(let i=-3;i<=3;i++)B(i*1000,2220,0,220,60,7100,white)
+ B(0,-44,0,1600,40,840,ink)
+ B(0,-14,0,1620,28,860,0xc58650)
+ B(0,1,0,960,2,585,0x284955)
+ B(0,-305,0,1390,35,640,0x374b54)
+ if(!detail)return
+ for(let i=-19;i<=19;i++)L([25*i,2.1,-275],[25*i,2.1,275],i%4?0x375967:0x537581)
+ for(let i=-11;i<=11;i++)L([-475,2.1,i*25],[475,2.1,i*25],i%4?0x375967:0x537581)
+ for(let i=0;i<42;i++)L([-410+i*20,2.2,277],[-410+i*20,2.2,i%5?272:266],0x9ab3ac)
+ // machined bench vise
+ B(-470,21,-86,176,41,135,0x303942)
+ B(-470,62,-86,110,49,194,orange)
+ for(let z of [-164,-15]){
+  B(-470,94,z,155,64,39,0xe06828);B(-470,127,z,156,11,39,metal)
+  B(-470,115,z+(z<-90?23:-23),156,30,8,ink)
+ }
+ R([-470,70,-60],[-470,70,62],19,metal)
+ R([-566,70,50],[-381,70,50],6,metal)
+ for(let x of [-566,-381])R([x-8,70,50],[x+8,70,50],11,ink)
+ // pegboard, parts bins, wrenches
+ B(0,320,-403,1500,640,24,0x334352)
+ for(let j=0;j<5;j++)B(0,38+j*85,-385,1480,7,15,0x1f2b38)
+ for(let i=-3;i<=3;i++){
+  let x=i*138
+  B(x,36,-327,124,72,106,i%3?0x427589:orange)
+  B(x,72,-327,110,2,92,0x192933)
+  B(x,40,-273,62,22,3,white)
+  for(let t=0;t<3;t++)R([x-35+t*34,66,-327],[x-35+t*34,85,-327],12,metal,6)
+  let y=175+abs(i)*12
+  R([x,y,-365],[x,y+174,-365],11,metal,8)
+  R([x,y,-369],[x,y,-357],24,metal,10)
+  R([x,y,-356],[x,y,-355],13,ink,6)
+ }
+ // steel rule, driver, brass offcuts
+ B(8,4,226,390,3,30,0xadbcc0)
+ for(let i=-38;i<=38;i++)L([8+i*5,6,211],[8+i*5,6,i%5?217:226],ink)
+ R([237,15,150],[445,15,150],5,metal)
+ R([333,15,150],[458,15,150],17,orange)
+ R([345,15,150],[435,15,150],18,ink,8)
+ for(let i=0;i<4;i++)R([345+i*28,16,-225],[345+i*28,16,56],13,0xd9a85b)
+ for(let x of [-300,-255,-210]){R([x,2,158],[x,15,158],15,metal,6);R([x,15,158],[x,16,158],7,ink,10)}
+}
+function drawParts(g,w,rolling=false,pass='all'){
+ const {block:B,rod:R,line:L}=g,car=w.car,pads=new Map()
+ let G=rolling?assembly(w).group:null
+ const carPos=q=>add(rot(q,car.a+PI/2),[car.x*1000,-850+w.radius*2,car.z*1000])
+ for(let [i,p] of w.parts.entries()){
+  let b=stats(p),s=strainScale(p),shift=p.broken?30:0
+  function transform(q){
+   let a=worldPoint(p,mul(q,s))
+   a[1]+=3-b.lo[1]*s;a[0]+=shift
+   return rolling&&G.has(i)?carPos(a):a
+  }
+  if(pass!=='fixtures'){
+  if(!rolling){
+   g.select(0)
+   B(0,2.5,0,b.size[0]+6,.25,b.size[2]+6,0x18333d,q=>{
+    let v=worldPoint(p,add(q,[b.mid[0]+4,0,b.mid[2]+4]));v[1]=2.5;return v
+   })
+  }
+  g.select(i+1)
+  let hot=max(...p.T)
+  if(hot>400){
+   for(let j=0;j<16;j++){
+    let a=b.lo[0]+b.size[0]*j/16,t=p.T[j]
+    let slab=slice(slice(p.cells,X,a+b.size[0]/16),[-1,0,0],-a)
+    g.solid(slab,t>1100?0xffbd56:t>700?0xff6124:t>400?0xcc482b:materials[p.mat].color,transform,true)
+   }
+  }else g.solid(exterior.get(p.cells)||p.cells,p.broken?0x714b41:materials[p.mat].color,transform,true)
+  }
+  if(pass==='body')continue
+  g.select(i+1)
+  for(let ax of w.axles.filter(a=>a.part===i)){
+   let radius=w.radius,t=b.size[2]/2+15
+   let axis=q=>transform(add(q,[ax.x,b.lo[1]+(rolling?-radius-3:radius),b.mid[2]]))
+   R([0,0,-t],[0,0,t],4,metal,8,axis)
+   for(let side of [-1,1]){
+    let steering=ax.role==='操舵'?(car.steering||0)*rad:0
+    let wheel=q=>axis(add(rot(q,steering),[0,0,side*t]))
+    R([0,0,-12],[0,0,12],radius,0x20282e,18,wheel)
+    R([0,0,-14],[0,0,14],radius*.61,orange,12,wheel)
+    R([0,0,-15],[0,0,15],radius*.29,ink,6,wheel)
+   }
+  }
+  for(let d of w.elec.filter(e=>e.mount===i)){
+   let pos=add(b.mid,[d.pos[0],b.size[1]/2,d.pos[2]]),fn=q=>transform(add(q,pos)),type=d.type
+   let paint=d.burn?0x372926:type==='AVR'?0x187866:type==='電池'?0xcb5041:0x33495a
+   B(0,4,0,42,8,31,paint,fn)
+   for(let x of [-15,15])R([x,8,10],[x,10,10],3,0xffc969,8,fn)
+   if(!rolling)for(let [pin,left] of [[d.a,-15],[d.b,15]]){
+    let from=fn([left,10,10]),to=pads.get(pin)
+    if(to){
+     let crown=add(mean([from,to]),[0,19+pin%4*2,0]),prev=from
+     for(let i=1;i<=6;i++){
+      let t=i/6,pt=add(add(mul(from,(1-t)**2),mul(to,t*t)),mul(crown,2*t*(1-t)))
+      R(prev,pt,1.25,[0x1a1d24,0xe44835,0xf7bc3c,0x5ae6d9][pin%4],5);prev=pt
+     }
+    }
+    pads.set(pin,from)
+   }
+   if(type==='モーター'){
+    R([0,19,-20],[0,19,18],13,metal,16,fn)
+    R([0,19,18],[0,19,32],4,ink,10,fn)
+    R([0,19,32],[cos(d.angle)*12,19+sin(d.angle)*12,32],3,orange,6,fn)
+
+   }else if(type==='サーボ'){
+    B(0,17,0,28,20,24,0x3065a5,fn)
+    R([0,28,0],rot([22,28,0],d.angle*rad),4,white,8,fn)
+   }else if(type==='カメラ'){
+    B(0,22,0,26,29,29,ink,fn);R([-12,22,0],[-24,22,0],10,0x446279,16,fn)
+   }else if(type==='LED')R([0,7,0],[0,24,0],9,d.burn?ink:d.I>.001?0xff3b26:0x86292b,14,fn)
+   else if(type==='無線')R([0,7,0],[0,75,0],3,ink,8,fn)
+   else if(type==='抵抗'){
+    R([-16,13,0],[16,13,0],6,0xd4ac74,8,fn)
+    for(let x of [-9,-4,2])R([x,13,0],[x+2,13,0],6.4,0x883328,8,fn)
+   }else B(0,13,0,22,10,16,ink,fn)
+  }
+ }
+ if(pass==='body')return
+ g.select(0)
+ for(let j of w.links)if(!j.broken){
+  let a=w.parts[j.a],b=w.parts[j.b]
+  let pt=p=>{let s=stats(p);return worldPoint(p,[s.mid[0],s.size[1]+4,s.mid[2]])}
+  if(['ばね','軸受','関節','歯車'].includes(j.type)){
+   let x=pt(a),y=pt(b),n=unit(sub(y,x)),u=cross(n,Y),prev=x
+   if(j.type==='ばね'){
+    for(let i=1;i<=72;i++){
+     let q=add(add(x,mul(sub(y,x),i/72)),add(mul(Y,8+sin(i*PI/4)*6),mul(u,cos(i*PI/4)*6)))
+     R(prev,q,1.5,metal,5);prev=q
+    }
+   }else{
+    R(add(x,[0,8,0]),add(y,[0,8,0]),3,metal)
+    for(let v of [x,y])R(v,add(v,[0,15,0]),j.width,orange,12)
+   }
+   continue
+  }
+  let mid=j.anchor||mean([pt(a),pt(b)]),d=mul(rot(j.direction||Z,a.a),j.length/2)
+  if(j.anchor&&!j.direction)mid=[mid[0],min(pt(a)[1],pt(b)[1]),mid[2]]
+  R(sub(mid,d),add(mid,d),max(1,j.width/2),0xa6a9a9,10,rolling?carPos:undefined)
+ }
+}
+function cameraView(g,w){
+ let camera=w.elec.find(e=>e.type==='カメラ'&&live(e))
+ let mount=camera?w.parts[camera.mount]:w.parts[0],b=stats(mount)
+ let a=w.car.a+mount.a,p=[w.car.x*1000,-850+w.radius*2+b.size[1]+25,w.car.z*1000]
+ if(camera){
+  let offset=worldPoint(mount,add(b.mid,[camera.pos[0]-24,0,camera.pos[2]]))
+  p=add(p,rot(offset,w.car.a+PI/2))
+ }
+ g.look(p,add(p,[sin(a),-.085,-cos(a)]),68)
+ simpleRoom(g)
+ return g.pixels
+}
+
+// This module reads simulation state. Hints never mutate a design or resolve a task.
+function guidance(w,lesson,selected,playing,rolling,events={}){
+ const parts=w.parts,has=t=>w.elec.find(d=>d.type===t)
+ const next=(tab,hint,step,done=false)=>({tab,hint,step,done})
+ const seen=(p,k)=>p.history.includes(k)
+ if(lesson===0){
+  if(events.weakFrame&&events.strongFrame)return next(6,'同じ荷重で破断と保持を確認できました。',6,true)
+  if(parts.length===1&&!seen(parts[0],'切断')){
+   let size=stats(parts[0]).size
+   if(size[1]!==12||size[2]!==81)return next(0,'数値をクリックし、軟鋼を長さ320・幅81・厚さ12で追加します。',1)
+   return next(1,'方向90°、加工点Zを0にして「切断する」。',2)
+  }
+  if(parts.length===2&&!parts.some(p=>seen(p,'切断')))return next(0,'左下の #01 を選択し、材料の「撤去」で最初の板だけを外します。',1)
+  let rails=parts.slice(0,2)
+  for(let i=0;i<rails.length;i++){
+   let z=i?59.5:-59.5
+   if(abs(rails[i].pos[2]-z)>.01)return next(1,'#0'+(i+1)+' を選び「基準 Z」を '+z+' mm にします。加工点Zとは別です。',2)
+  }
+  for(let i=0;i<rails.length;i++)if(!seen(rails[i],'曲げ'))return next(1,'#0'+(i+1)+' を選択。「曲げ」で方向0°、加工点X=110、曲げ角8°を実行。',3)
+  for(let i=2;i<4;i++){
+   if(!parts[i])return next(0,'軟鋼の横材 #0'+(i+1)+' を長さ120・幅40・厚さ12で追加します。',3)
+   let x=i===2?-140:140
+   if(abs(cos(parts[i].a))>.001)return next(1,'#0'+(i+1)+' を選び「右へ90°」を1回押します。',4)
+   if(abs(parts[i].pos[0]-x)>.01||abs(parts[i].pos[2])>.01)return next(1,'#0'+(i+1)+' の基準Xを '+x+'、基準Zを 0 に合わせます。',4)
+  }
+  if(w.lastTest?.broken&&w.links.some(j=>j.broken))return next(6,'破断を確認。「戻す」で試験を取り消し、4継手を外して80 Aで再接合。',6)
+  if(events.weakFrame&&w.links.some(j=>j.Jmm&&j.Jmm<=6.01))return next(3,'「最後の接合を外す」で弱い継手を全て外してから80 Aで再接合。',5)
+  for(let a of [0,1])for(let b of [2,3]){
+   if(!w.links.some(j=>!j.broken&&j.Jmm&&((j.a===a&&j.b===b)||(j.a===b&&j.b===a))))
+    return next(3,'#0'+(a+1)+' を選び相手を '+(b+1)+' に。TIG、接合長5、電流'+(events.weakFrame?80:10)+'、送り20で接合。',5)
+  }
+  return next(6,'「端部荷重」に 1000 N を入力し、荷重試験で限界を確認します。',6)
+ }
+ if(lesson===1){
+  let i=parts.findIndex(p=>p.mat===1),p=parts[i]
+  if(!p)return next(0,'炭素鋼 1045を選び、長さ260・幅30・厚さ8で追加します。',1)
+  if(selected!==i)return next(2,'炭素鋼の部材 #'+(i+1)+' を左下から選んでください。',2)
+  if(seen(p,'焼戻し')&&seen(p,'鍛造')&&seen(p,'焼入れ')&&p.hard.at(-1)>180&&p.hard.at(-1)<595)return next(2,'先端と母材の硬さを比較できました。',4,true)
+  if(p.hard.at(-1)>180&&seen(p,'鍛造'))return next(2,'先端の硬さを読み、焼戻し温度350℃で「焼戻し」を押します。',4)
+  if(p.T.at(-1)<800)return next(2,'炉温900℃で「先端を加熱」。冷めたらもう一度加熱できます。',2)
+  if(!seen(p,'鍛造'))return next(1,'「鍛造」で加工点X=60、方向0°。打撃仕事を決めて実行します。',2)
+  return next(2,'先端が800℃以上のうちに「水冷・焼入れ」を押します。',3)
+ }
+ if(lesson===2){
+  let led=has('LED'),sw=has('スイッチ')
+  if(led?.burn&&led.lit&&led.sawOpen&&led.overcurrent)return next(4,'開閉、点灯、過電流による焼損を確認しました。',5,true)
+  if(led?.burn)return next(4,'「戻す」で通電前に戻り、抵抗を入れて正常点灯と開閉を先に確認。',3)
+  let bypass=led?.lit&&!has('抵抗')
+  let checklist=[['電池',1,0],['スイッチ',1,2],...bypass?[]:[['抵抗',2,3]],['LED',bypass?2:3,0]]
+  for(let [t,a,b] of checklist){
+   let e=has(t)
+   if(!e)return next(4,t+'を選び、＋を'+a+'、−を'+b+'にして「＋ 配置」。同じ番号同士はつながります。',2)
+   if(e.a!==a||e.b!==b)return next(4,'中央の一覧で'+t+'を選び、＋を'+a+'、−を'+b+'にして「選択を更新」。',bypass?4:2)
+  }
+  if(!sw.value)return next(4,'スイッチを選択して「閉じる」。LEDを選択して電流を読みます。',3)
+  if(bypass)return next(4,playing?'直結中。LEDの温度と電流がどう変わるか観察します。':'通電して直結したLEDの温度と電流を観察します。',4)
+  if(led.lit&&led.sawOpen)return next(4,playing?'「停止」を押してから抵抗を外します。':'中央の一覧で抵抗を選択し「素子を撤去」。',4)
+  if(!playing)return next(4,'右上の「通電」を押し、一覧でLEDを選んで電流を読みます。',3)
+  return next(4,'電流は約13 mA。スイッチを選んで「開く」を押し、消灯を確認。',3)
+ }
+ const fpv=lesson===4
+ if(fpv&&!parts[0].history.length)return next(1,'#01 の板を選び「穴あけ」を実行。加工した板がシャシーになります。',1)
+ for(let t of ['電池','AVR',...fpv?['無線','カメラ','液晶']:[],'モーター','サーボ']){
+  let d=has(t),signal=t==='モーター'?3:t==='サーボ'?4:0
+  if(!d||d.a!==1||d.b!==0||(signal&&d.c!==signal)){
+   let name=d?'一覧で'+t+'を選択':'「'+t+'」を選択'
+   return next(4,name+'。＋1、−0'+(signal?'、信号'+signal:'')+' で「'+(d?'選択を更新':'＋ 配置')+'」。',signal?(fpv?3:2):(fpv?2:1))
+  }
+  if(d.burn)return next(4,t+'が焼損しました。停止して素子を撤去し、電源を確認してください。',2)
+ }
+ let step=fpv?4:3
+ if(!w.rom.length||w.program!==w.code)return next(5,'エディタで上の例を入力して反映し、「コンパイルして書込み」。',step)
+ if(!fpv){
+  if(has('モーター').omega&&abs(has('サーボ').angle)>1&&w.io[3]>0&&w.io[4]!==undefined)return next(4,'サーボ角とモーター回転数を確認できました。',4,true)
+  if(!playing)return next(4,'「通電」してサーボを選ぶと角度、モーターを選ぶと回転数が読めます。',4)
+  return next(5,'PWM 3 と SERVO 4 を確認。サーボの指令値は中央の128から離します。',3)
+ }
+ for(let [role,x] of [['駆動',80],['操舵',-80]])if(!w.axles.some(a=>a.role===role&&a.part===0))
+  return next(6,'#01 を選び「車軸 X」を '+x+' mm に設定して「＋ '+role+'軸」。',5)
+ if(has('無線').value!==w.channel)return next(6,'無線部品と試験タブの無線チャンネルを一致させます。',5)
+ if(!rolling)return next(6,'「走行開始」。↑で前進、↓で後退、← →で操舵、Vで受信画面を拡大。',6)
+ if(w.frames>=3&&w.car.travel>=1&&w.video.image)return next(6,'受信映像で1 m以上の走行を確認しました。',6,true)
+ return next(6,'↑を押し続けて1 m走行。映像はVで拡大します。受信 '+w.frames+' 枚、距離 '+w.car.travel.toFixed(2)+' m。',6)
+}
+
+const toolsJP=['材料','加工','熱処理','接合','回路','コード','試験','設計']
+const ops=['切断','穴あけ','曲げ','切削','研削','鍛造','鋳造','ねじ切り','3Dプリント']
+const joins=['アーク','MIG','TIG','はんだ','ろう付け','接着','ボルト','リベット','嵌め合い','ばね','軸受','関節','歯車']
+const guides=[
+ ['鋼板のフレーム','「材料」で320×81×12の軟鋼を追加し、最初の板を撤去。','加工点Z=0、方向90°で切断。基準Zを #01 は−59.5、#02 は59.5。','方向0°で各材のX=110を8°曲げる。横材は120×40×12を2本。','横材を右へ90°回転。基準Z=0、Xは−140と140に配置。','両横材に縦材2本をTIG接合。接合長5、電流10、送り20。','1000 Nで試験。戻して電流を80 Aにしたフレームとも比べる。'],
+ ['刃先の熱処理','「材料」で炭素鋼 1045、寸法 260 × 30 × 8 を追加。','「熱処理」で先端を900℃へ。「加工」で位置60を鍛造。','熱処理に戻り、先端が800℃以上のうちに焼入れ。','硬さの上昇を確認。350℃で焼戻し、硬さを比べる。'],
+ ['LED と過電流','「回路」で＋と−に同じ番号を使うと同じ導線に接続。','電池 1→0、スイッチ 1→2、抵抗 2→3、LED 3→0 を配置。','通電しLEDを選んで13mA付近を確認。スイッチを開閉。','停止し抵抗を撤去。LEDの＋を2に変更して再通電。','焼損したら「戻す」で操作を取り消せる。'],
+ ['モーター制御','「回路」で電池とAVRを追加。どちらも＋1、−0。','同じ電源にモーター（信号3）、サーボ（信号4）を追加。','「コード」で pwm(3, 150); と servo(4, 200); を入力。','書込み、通電し「回路」で回転数と角度を読む。'],
+ ['工房を FPV 走行','最初の板に穴をあけてシャシーに。部品は同じ板に載せる。','回路に電池・AVR・無線・カメラ・液晶を各＋1、−0で追加。','モーター（信号3）とサーボ（信号4）を同じ電源に追加。','コードに pwm(3,radio(0)); と servo(4,radio(1)); を書込み。','「試験」で車軸X=80に駆動軸、−80に操舵軸を追加。','走行開始。↑前進、↓後退、← →旋回。1 m走り映像を確認。Escで帰還。']
+]
+function game(canvas,host){
+ const ctx=canvas.getContext('2d'),W=canvas.width,H=canvas.height
+ const L=90,R=W-304,top=66,bottom=H-54,vw=R-L,vh=bottom-top
+ const sceneCtx=host.surface?.getContext('2d')||ctx
+ const image=sceneCtx.createImageData(vw,vh),g=raster(vw,vh,new Uint32Array(image.data.buffer))
+ let w=scene(),selected=0,tab=1,op=0,jt=1,mat=0,kind=0,el=0,snap=5,playing=false,rolling=false,walk=false,help=false,lesson=0,challenge=false
+ let follow=true,experiments={},originalBench=null
+ let fixtureState,workCache,bodyBuffer,workState,fpvMode=false,benchmark=null,guideStep=1,guideOpen=false,displayed,simRemainder=0,ruler=null
+ let A=.43,B=.68,D=680,target=[0,4,0],walkPos=[0,740,1350],mx=-1,my=-1,drag=null,hit=[],undo=[],cache,base,fpv,toast='',timer=0,cam,now=0,cool=0,clock=0,frames=0,fps='—'
+ const defaults={rise:0,len:320,wide:150,high:12,x:45,z:0,angle:0,tilt:0,r:12,deep:6,deg:30,joule:80,temp:900,back:350,other:2,length:20,amps:60,speed:12,diameter:5,stress:40,a:1,b:0,c:0,value:5,N:500,probe:1,ref:0,slot:1,step:1,axleX:80}
+ let obj={...defaults}
+ const key={},pal={body:'#151d26',panel:'#1c2731',edge:'#344450',muted:'#a0b3bd',text:'#ecf3f6',hot:'#ff964c',teal:'#67dec8',dim:'#253441'}
+ const {body,panel,edge,muted,hot,teal,dim}=pal
+ const part=()=>w.parts[selected],dev=()=>w.elec[el],name=i=>'#'+String(i+1).padStart(2,'0'),fmt=(n,k=1)=>Number(n).toFixed(k)
+ function openLab(){
+  if(!originalBench)originalBench={w,selected,el,undo,obj,tab,op,mat,kind,jt}
+  w=scene();undo=[];playing=rolling=false;el=selected=kind=mat=op=0;jt=1
+  obj={...defaults}
+  focus();ruler=null;guideStep=1;experiments={};follow=guideOpen=true;help=false
+  tab=guidance(w,lesson,selected,false,false).tab
+ }
+ function leaveLab(){
+  if(originalBench){
+   ;({w,selected,el,undo,obj,tab,op,mat,kind,jt}=originalBench)
+   originalBench=null;playing=rolling=false;focus()
+  }
+  help=challenge=guideOpen=false;experiments={};ruler=null
+ }
+ function trial(){
+  let r=stressTest(w,selected,obj.N)
+  let welds=w.links.filter(j=>j.Jmm)
+  if(welds.length>=4&&w.parts.some(p=>p.history.includes('曲げ'))&&w.parts.some(p=>p.history.includes('切断'))){
+   let energy=welds.reduce((sum,j)=>sum+j.Jmm,0)
+   if(r.broken)experiments.weakFrame={energy,F:r.F,limit:r.limit}
+   let prev=experiments.weakFrame
+   if(!r.broken&&prev&&prev.F===r.F&&prev.energy<energy&&prev.limit<r.limit)experiments.strongFrame=true
+  }
+ }
+ function info(s){toast=s;timer=3.4}
+ function checkpoint(){undo.push([snapshot(w),selected,el]);if(undo.length>35)undo.shift()}
+ function back(){
+  if(!undo.length)return info('元に戻す操作はありません')
+  let [s,i,j]=undo.pop();w=s;selected=i;el=j;rolling=playing=false;info('1つ戻しました')
+ }
+ function act(fn,msg){
+  checkpoint()
+  try{fn();info(typeof msg==='function'?msg():msg||'更新しました')}
+  catch(e){back();info(e.message)}
+ }
+ function focus(){if(rolling)playing=false;walk=rolling=false;target=worldPoint(part(),stats(part()).mid);D=max(170,max(...stats(part()).size)*2.1);A=.43;B=.68}
+ function choose(i){selected=(i+w.parts.length)%w.parts.length;obj.other=(selected+1)%w.parts.length+1
+  let b=stats(part());obj.x=b.mid[0];obj.z=b.mid[2];obj.rise=0
+ }
+ function process(){
+  let p=part(),b=stats(p),n=rot(X,obj.angle*rad),at=[obj.x,b.mid[1]+obj.rise,obj.z],axis=add(mul(Y,cos(obj.tilt*rad)),mul(n,sin(obj.tilt*rad)))
+  let h=dot(at,n),m=materials[p.mat]
+  if(p.broken)throw Error('破断した部材です')
+  switch(op){
+   case 0:{
+    let normal=add(mul(n,cos(obj.tilt*rad)),mul(Y,sin(obj.tilt*rad)))
+    let q=dividePart(w,selected,normal,dot(at,normal));q.pos=add(p.pos,mul(rot(n,p.a),1));obj.other=w.parts.length;break}
+   case 1:bore(p,at,obj.r,axis);break
+   case 2:bend(p,n,h,obj.deg);break
+   case 3:bore(p,add(at,mul(Y,(b.size[1]-obj.deep)/2)),obj.r,axis,obj.deep);break
+   case 4:{let gn=add(mul(n,cos(obj.tilt*rad)),mul(Y,sin(obj.tilt*rad)));p.cells=slice(p.cells,gn,dot(gn,at));break}
+   case 5:forge(p,n,h,obj.joule);break
+   case 6:{
+    if(!m.mp||!p.liquid?.every(f=>f>=1))throw Error('全体を融点以上に加熱し、液相率を100%にしてください')
+    let height=b.V/(obj.len*obj.wide)
+    p.cells=[box(obj.len,height,obj.wide)];p.T.fill(20);p.liquid.fill(0);p.pool=false;break
+   }
+   case 7:thread(p,at,obj.r,obj.step,axis);break
+   case 8:{
+    let q=add(at,[0,b.size[1]/2+obj.deep/2,0])
+    deposit(p,q,obj.angle*rad,obj.len,obj.wide,obj.deep)
+    break
+   }
+  }
+  if(!p.cells.length||stats(p).V<.01||p.cells.length>4500)throw Error('加工範囲を調整してください')
+  p.history.push(ops[op])
+ }
+ function bond(){
+  let a=selected,b=obj.other-1,p=w.parts[a],q=w.parts[b]
+  if(!q||a===b)throw Error('別の相手部材を選んでください')
+  let j=connection(joins[jt],p,q,obj)
+  const A=placedBounds(p),B=placedBounds(q)
+  let gap=O.map((_,i)=>max(0,A.lo[i]-B.hi[i],B.lo[i]-A.hi[i]))
+  if(norm(gap)>max(j.width||0,obj.diameter,2)&&jt<9)throw Error('部材を近づけてください')
+  j.anchor=O.map((_,i)=>(max(A.lo[i],B.lo[i])+min(A.hi[i],B.hi[i]))/2)
+  j.a=a;j.b=b;j.angle=0;j.omega=0;j.rest=norm(sub(A.mid,B.mid));j.k=obj.stress
+  if(jt<3){
+   fitWeld(p,q,j)
+   for(let q of [p,w.parts[b]]){
+    addHeat(q,nearestThermalCell(q,j.anchor),j.Jmm*j.length/2)
+   }
+  }
+  jointSetup(w,j);w.links.push(j)
+ }
+ function setKind(i){
+  kind=i;let t=Object.keys(devices)[i]
+  obj.value=devices[t][0];obj.c=t==='モーター'?3:t==='サーボ'?4:0
+ }
+ function chooseDev(i){
+  if(!w.elec.length)return
+  el=(i+w.elec.length)%w.elec.length
+  let d=dev();setKind(Object.keys(devices).indexOf(d.type))
+  for(let field of ['a','b','c','value'])obj[field]=d[field]
+ }
+ function run(){
+  playing=!playing
+  if(playing)checkpoint()
+  else rolling=false
+ }
+ function stroke(x,y,X,Y,c,width=1){
+  ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(X,Y);ctx.strokeStyle=c;ctx.lineWidth=width;ctx.stroke()
+ }
+ function rect(x,y,w,h,color,r=0){
+  ctx.fillStyle=color
+  if(r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill()}
+  else ctx.fillRect(x,y,w,h)
+ }
+ function txt(t,x,y,size=14,color=pal.text,align='left',bold=false,width=2000,mono=false){
+  ctx.font=(bold?'bold ':'')+size+'px '+(mono?'monospace':'"Noto Sans CJK JP","Yu Gothic",sans-serif')
+  ctx.textBaseline='middle';ctx.textAlign=align;ctx.fillStyle=color;ctx.fillText(String(t),x,y,width)
+ }
+ function button(t,x,y,w,h,fn,active=false,size=14){
+  let over=mx>=x&&mx<x+w&&my>=y&&my<y+h
+  rect(x,y,w,h,active?hot:over?'#435361':dim,5)
+  txt(t,x+w/2,y+h/2,size,active?'#18212b':pal.text,'center',active,w-5)
+  hit.push({x,y,w,h,fn,t})
+ }
+ function field(o,k,label,step=1,low=-1000,high=1000,y=0,x=R+16,width=272){
+  function change(val){
+   val=clip(val,low,high)
+   if(o===part().pos){
+    let d=O.slice();d[Number(k)]=val-o[k]
+    act(()=>displace(w,rigidIsland(w,selected),d))
+   }else if(o===part()&&k==='a')act(()=>spin(w,selected,val-o[k]))
+   else{if(o===w)checkpoint();o[k]=val}
+  }
+  let edit=()=>host.ask(label,o[k],val=>{
+   if(val!==''&&Number.isFinite(+val))change(+val)
+  })
+  txt(label,x,y+13,13,muted,'left',false,width-136)
+  let b=x+width-131
+  button('−',b,y,27,26,()=>change(o[k]-step))
+  button(+o[k].toFixed(3),b+30,y,71,26,edit,false,13)
+  button('+',b+104,y,27,26,()=>change(o[k]+step))
+ }
+ function menu(){
+  let x=R+16,y=top+15,p=part(),s=stats(p),m=materials[p.mat]
+  const row=(t,fn,active=false)=>{button(t,x,y,272,32,fn,active);y+=38}
+  const title=t=>{txt(t,x,y+10,14,teal,'left',true);y+=28}
+  const text=(t,c=muted)=>{txt(t,x,y+9,13,c,'left',false,271);y+=21}
+  const pair=(a,b,fa,fb)=>{button(a,x,y,133,30,fa);button(b,x+139,y,133,30,fb);y+=36}
+  const fieldAt=(k,t,d,a,b,o=obj)=>{field(o,k,t,d,a,b,y);y+=30}
+  const grid=(arr,index,fn,cols=3)=>{
+   let wid=276/cols
+   arr.forEach((t,i)=>button(t,x+i%cols*wid,y+Math.floor(i/cols)*30,wid-4,26,()=>fn(i),i===index,12))
+   y+=Math.ceil(arr.length/cols)*30+5
+  }
+  title(toolsJP[tab]+'  /  '+name(selected)+'   '+m.name)
+  switch(tab){
+   case 0:
+    grid(materials.map(m=>m.name),mat,i=>mat=i,2)
+    let M=materials[mat]
+    text(M.rho+' kg/m³    '+M.E+' GPa    '+M.H+' '+M.scale)
+    text('引張 '+M.uts+' MPa    融点 '+(M.mp||'—')+' ℃')
+    fieldAt('len','長さ X  mm',10,2,800);fieldAt('wide','幅 Z  mm',5,2,500);fieldAt('high','厚さ Y  mm',1,1,200)
+    row('＋   作業台に追加',()=>act(()=>{w.parts.push(stock(mat,obj.len,obj.high,obj.wide,[0,0,-165]));choose(w.parts.length-1)}),true)
+    pair('複製','撤去',duplicate,removePart)
+    break
+   case 1:
+    grid(ops,op,i=>op=i)
+    fieldAt('x','加工点 X  mm',snap||.1);fieldAt('z','加工点 Z  mm',snap||.1)
+    fieldAt('angle','方向  °',5,-180,180)
+    if([0,1,3,4,7,8].includes(op))fieldAt('rise',[3,8].includes(op)?'上面から Y  mm':'中央から Y  mm',.5,-800,800)
+    if([0,1,3,4,7].includes(op))fieldAt('tilt','傾斜  °',5,-90,90)
+    if([1,3,7].includes(op))fieldAt('r','半径  mm',1,.5,100)
+    if(op===2)fieldAt('deg','曲げ角  °',5,-150,150)
+    if(op===5)fieldAt('joule','打撃仕事  J',10,1,5000)
+    if(op===7)fieldAt('step','ピッチ  mm',.25,.5,10)
+    if(op===6||op===8){fieldAt('len','長さ  mm',5,2,600);fieldAt('wide','幅  mm',5,2,500)}
+    if(op===3||op===8)fieldAt('deep','深さ・積層厚  mm',1,.2,200)
+    row(ops[op]+'する  Enter',()=>act(process,ops[op]+'しました'),true)
+    text('クリックで加工点を指定・ドラッグで移動')
+    title('寸法と位置')
+    text(s.size.map(a=>fmt(a)).join(' × ')+' mm   ( X / Y / Z )',pal.text)
+    text('重心  '+s.com.map(a=>fmt(a)).join(' , ')+' mm')
+    fieldAt('a','回転  rad',PI/12,-7,7,p)
+    fieldAt('0','基準 X  mm',snap||.1,-1000,1000,p.pos)
+    fieldAt('2','基準 Z  mm',snap||.1,-1000,1000,p.pos)
+    pair('左へ 90°','右へ 90°',()=>act(()=>spin(w,selected,-PI/2)),()=>act(()=>spin(w,selected,PI/2)))
+    break
+   case 2:
+    text('先端温度  '+fmt(p.T.at(-1))+' ℃    '+fmt(p.hard.at(-1))+' '+m.scale,hot)
+    for(let i=0;i<16;i++)rect(x+i*17,y,15,25,'hsl('+clip(205-p.T[i]*.23,0,205)+',72%,55%)')
+    y+=35;fieldAt('temp','炉温  ℃',50,20,2000)
+    pair('全体を加熱','先端を加熱',()=>act(()=>heat(p,obj.temp)),()=>act(()=>heat(p,obj.temp,11)))
+    row('水冷・焼入れ',()=>act(()=>{quench(p);p.history.push('焼入れ')}),true)
+    row('油冷・焼入れ',()=>act(()=>{quench(p,'oil');p.history.push('焼入れ')}))
+    if(p.cooling){
+     text((p.medium==='oil'?'油冷':'水冷')+'  先端冷却速度 '+fmt(p.cooling.at(-1))+' ℃/s',teal)
+     text('先端 '+fmt(p.hard.at(-1))+' HB    根元 '+fmt(p.hard[0])+' HB')
+    }
+    fieldAt('back','焼戻し  ℃',25,150,700)
+    row('焼戻し',()=>act(()=>{temper(p,obj.back);p.history.push('焼戻し')}))
+    row('空冷を30秒進める',()=>act(()=>{for(let i=0;i<30;i++)thermalWorld(w,1)}))
+    text('蓄熱量 '+fmt(storedHeat(p)/1000)+' kJ  /  前回加熱 '+fmt((p.lastHeat||0)/1000)+' kJ')
+    if(m.mp)text('平均液相率 '+fmt(100*(p.liquid||[]).reduce((a,b)=>a+b,0)/p.T.length)+' %    融点 '+m.mp+'℃')
+    if(p.mat===1)text('硬さは推定上限。焼戻しの資料範囲 200〜500℃。')
+    text('熱ひずみ '+fmt((strainScale(p)-1)*100,3)+' %')
+    text('炉は設定温度に達するまで時間を省略。')
+    text('金属は融点に達したら鋳造できます。')
+    break
+   case 3:
+    grid(joins,jt,i=>jt=i)
+    fieldAt('other','接合相手  #',1,1,w.parts.length)
+    fieldAt('length','接合長  mm',1,1,300)
+    if(jt<3){fieldAt('amps','電流  A',5,1,300);fieldAt('speed','送り  mm/s',1,1,100);fieldAt('tilt','姿勢  °',5,-90,90)}
+    else{fieldAt('diameter','径・幅  mm',1,1,100);fieldAt('stress',jt>=9?'剛性・比率':'界面強度  MPa',1,.1,1000)}
+    row('接合する',()=>act(bond,'接合しました'),true)
+    let j=w.links.at(-1)
+    if(j){text(j.type+'   '+name(j.a)+' → '+name(j.b)+'    '+fmt(j.limit)+' N',j.broken?hot:teal);text('実長 '+fmt(j.length)+'   幅 '+fmt(j.width)+'   深さ '+fmt(j.depth)+' mm')
+      if(j.direction)text('すき間 '+fmt(j.gap,2)+' mm   入熱 '+fmt(j.Jmm)+' J/mm')
+      text('荷重 '+fmt(j.force||0)+' N    回転 '+fmt((j.omega||0)*30/PI)+' rpm')
+      row('最後の接合を外す',()=>act(()=>w.links.pop()))}
+    break
+   case 4:circuitMenu(grid,fieldAt,row,pair,text,title);break
+   case 5:
+    text('AVR 8 bit   /   周期実行   '+w.rom.length+' words')
+    rect(x,y,272,122,'#0c151e',5)
+    w.code.split('\n').slice(0,6).forEach((ln,i)=>txt((i+1)+'  '+ln,x+10,y+13+19*i,13,teal,'left',false,251,true));y+=130
+    row('エディタを開く',()=>host.edit(w.code,t=>act(()=>w.code=t,'ソースを更新しました')))
+    row('コンパイルして書込み',()=>act(()=>{w.rom=compile(w.code);w.program=w.code;w.io=[]},'書込み完了'),true)
+    text('pwm(3,150);    servo(4,200);')
+    text('gpio(2,255);    let x = adc(0);')
+    text('radio(0) 前進  /  radio(1) 操舵')
+    text('uart(0,42);   i2c(0,8);   spi(0,2);')
+    text('8bit  +  −  &  |  ^   入出力は0〜255')
+    text('if (adc(0) > 128) gpio(2,1);')
+    text('PWM 3   '+(w.io[3]||0)+'     SERVO 4   '+(w.io[4]||0),teal)
+    text('UART / I²C / SPI   '+[24,25,26].map(i=>w.io[i]||0).join(' / '))
+    text('各バスの0番を回路に追加すると、信号の')
+    text('節点電圧を8bitで読み、送受信できます。')
+    break
+   case 6:
+    fieldAt('N','端部荷重  N',100,0,1e7)
+    row('荷重試験',()=>act(trial,'試験終了'),true)
+    if(w.lastTest){let r=w.lastTest;text((r.broken?'破断':'保持')+'    限界 '+fmt(r.limit)+' N',r.broken?hot:teal);text('線形たわみ  '+fmt(r.deflection,3)+' mm')}
+    title('無線走行  /  シャシー #01')
+    fieldAt('friction','摩擦係数',.05,0,2,w);fieldAt('gear','減速比',1,1,30,w);fieldAt('radius','車輪半径 mm',5,10,100,w)
+    fieldAt('channel','無線 ch',1,1,99,w);fieldAt('latency','遅延 ms',10,0,500,w)
+    fieldAt('axleX','車軸 X  mm',5,-500,500)
+    pair('＋ 駆動軸','＋ 操舵軸',()=>act(()=>axle(w,selected,obj.axleX,'駆動')),()=>act(()=>axle(w,selected,obj.axleX,'操舵')))
+    row(rolling?'作業台に戻る':'走行開始   ↑ ← →',()=>{checkpoint();rolling=!rolling;walk=false;playing=rolling},true)
+    text('走行距離 '+fmt(w.car.travel,2)+' m   '+fmt(w.car.v,2)+' m/s')
+    row('車体をスタート位置へ',()=>{w.car=scene().car})
+    if(w.axles.length)row('車軸 '+w.axles.length+' 本  /  最後の軸を外す',()=>act(()=>w.axles.pop()))
+    text('受信 '+w.frames+' 枚   '+fmt((w.video.delay||0)*1000)+' ms')
+    if(rolling)row(fpvMode?'追走視点に戻る  V':'液晶で操縦  V',()=>fpvMode=!fpvMode)
+    break
+   case 7:
+    fieldAt('slot','設計スロット',1,1,9)
+    row('設計を保存',()=>{host.save('w'+obj.slot,serialize(w));info('設計を保存しました')},true)
+    row('設計を読み込む',()=>act(()=>{w=restore(host.load('w'+obj.slot));choose(0);el=0;playing=rolling=false;focus()}))
+    row('接合した一式を部品登録',()=>{host.save('p'+obj.slot,JSON.stringify(moduleOf(w,selected)));info('部品を登録しました')})
+    row('登録した部品を追加',()=>act(()=>{let a=JSON.parse(host.load('p'+obj.slot));choose(appendModule(w,a,[0,0,100]))}))
+    pair('複製','撤去',duplicate,removePart)
+    row('新しい作業台',()=>act(()=>{w=scene();selected=el=0;rolling=playing=false;focus()}))
+    title('操作')
+    text('右ドラッグ  視点   /   ホイール  拡大')
+    text('WASD  歩く   /   F  選択部材に戻る')
+    text('Ctrl+Z  戻す   /   Space  通電')
+    text('F8  10秒間の描画速度を記録')
+    break
+  }
+ }
+
+ function duplicate(){act(()=>choose(appendModule(w,moduleOf(w,selected),[0,0,stats(part()).size[2]+5])))}
+ function removePart(){act(()=>{
+  if(w.parts.length===1)throw Error('最後の部材は撤去できません')
+  w.parts.splice(selected,1)
+  w.axles=w.axles.filter(a=>a.part!==selected)
+  for(let a of w.axles)if(a.part>selected)a.part--
+  w.links=w.links.filter(j=>j.a!==selected&&j.b!==selected)
+  for(let j of w.links){if(j.a>selected)j.a--;if(j.b>selected)j.b--}
+  w.elec=w.elec.filter(d=>d.mount!==selected)
+  for(let d of w.elec)if(d.mount>selected)d.mount--
+  el=0;choose(0)
+ })}
+ function circuitMenu(grid,fieldAt,row,pair,text,title){
+  let types=Object.keys(devices),t=types[kind],d=dev()
+  grid(types,kind,setKind,4)
+  fieldAt('a',t==='NPN'?'コレクタ':'＋ 節点',1,0,63)
+  fieldAt('b',t==='NPN'?'エミッタ':'− 節点',1,0,63)
+  if(['モーター','サーボ','NPN','GPIO','I2C','SPI','UART'].includes(t))fieldAt('c',t==='NPN'?'ベース':['UART','SPI','I2C'].includes(t)?'入力節点':'信号ポート',1,0,15)
+  fieldAt('value',devices[t][1],1,t==='スイッチ'?0:.01,1e6)
+  pair('＋ 配置','選択を更新',()=>act(()=>{
+   mount(w,component(t,obj.a,obj.b,obj.c,obj.value),selected);el=w.elec.length-1
+  }),()=>act(()=>{if(d&&d.type===t)Object.assign(d,{a:obj.a,b:obj.b,c:obj.c,value:obj.value});else throw Error('同じ種類を選択してください')}))
+  if(d){
+   if(d.type==='NPN')text('ベース '+fmt((d.Ib||0)*1000,3)+' mA    β '+fmt(d.value,0),teal)
+   if(d.transfers)text('受信 '+d.data+'    送信 '+d.rx+'    '+d.transfers+' 回',teal)
+   pair('‹  前の素子','次の素子  ›',()=>chooseDev(el-1),()=>chooseDev(el+1))
+   text((el+1)+'/'+w.elec.length+'   '+d.type+'   '+d.a+' → '+d.b+'    '+(d.burn?'焼損':fmt(d.T)+' ℃'),d.burn?hot:teal)
+   text(fmt(d.U,3)+' V    '+fmt(d.I*1000,2)+' mA   '+(d.type==='モーター'?fmt(d.omega*30/PI)+' rpm':d.type==='サーボ'?fmt(d.angle)+'°':''))
+   pair(d.type==='スイッチ'?(d.value?'開く':'閉じる'):'端子を反転','素子を撤去',()=>act(()=>{if(d.type==='スイッチ')d.value=1-d.value;else [d.a,d.b]=[d.b,d.a];chooseDev(el)}),()=>act(()=>{w.elec.splice(el,1);el=0;chooseDev(el)}))
+  }
+  fieldAt('probe','テスター ＋',1,0,63);fieldAt('ref','テスター −',1,0,63)
+ }
+ function hud(){
+  hit=[]
+  rect(0,0,W,top,body);rect(0,top,L,vh,body);rect(R,top,W-R,vh,panel);rect(0,bottom,W,H-bottom,body)
+  for(let i=0;i<3;i++)stroke(20+i*9,46,30+i*9,19,hot,5)
+  txt('FORGE',63,31,24,pal.text,'left',true);txt('工作室',160,33,14,muted)
+  button('自由工作',240,15,90,36,leaveLab,!challenge&&!help)
+  button('ガイド',336,15,85,36,()=>{help=!help;challenge=guideOpen=false},help&&!challenge)
+  button('課題',427,15,75,36,()=>{challenge=help=true;guideOpen=false},challenge)
+  button('戻す',W-334,15,86,36,back)
+  button('保存',W-240,15,75,36,()=>{host.save('w'+obj.slot,serialize(w));info('設計 '+obj.slot+' に保存しました')})
+  button(playing?'Ⅱ  停止':'▶  通電',W-155,15,139,36,run,!playing)
+  let h=min(77,vh/8)
+  toolsJP.forEach((t,i)=>{
+   let y=top+i*h,sel=i===tab
+   if(sel){rect(0,y,L,h,dim);rect(0,y,4,h,hot)}
+   else if(mx<L&&my>=y&&my<y+h)rect(0,y,L,h,panel)
+   txt(['▱','✂','♨','⊕','Ω','</>','◉','▤'][i],45,y+h*.33,21,sel?hot:muted,'center',true)
+   txt(t,45,y+h*.73,13,sel?hot:pal.text,'center',sel)
+   hit.push({x:0,y,w:L,h,fn:()=>{tab=i;help=false}})
+  })
+  menu()
+  let p=part(),s=stats(p),X0=L+18
+  rect(X0,top+16,211,36,'#101b25ee',6)
+  txt(rolling?'走行試験':walk?'工房内を移動':name(selected)+'   '+materials[p.mat].name,X0+12,top+34,14,pal.text,'left',true)
+  button('‹',X0+142,top+20,29,28,()=>choose(selected-1));button('›',X0+176,top+20,29,28,()=>choose(selected+1))
+  button(walk?'作業台へ':'視点を戻す  F',R-142,top+16,124,35,focus)
+  if(!rolling){
+   button(ruler?'計測を終了':'2点計測  M',R-262,top+16,112,35,()=>ruler=ruler?null:[],!!ruler,13)
+   if(ruler){
+    let pts=ruler.map(g.project)
+    let label='測る面を2点クリック'
+    if(pts.length===2){
+     stroke(L+pts[0][0],top+pts[0][1],L+pts[1][0],top+pts[1][1],teal,2)
+     label=fmt(norm(sub(...ruler)),2)+' mm'
+    }
+    for(let [x,y] of pts)rect(L+x-4,top+y-4,8,8,teal,4)
+    rect(R-262,top+57,244,31,body,4)
+    txt(label,R-251,top+72,14,teal)
+   }
+  }
+  if(!rolling&&!walk&&tab!==4){
+   for(let [i,q] of w.parts.entries())if(w.parts.length>1&&!(tab===1&&i===selected)){
+    let b=stats(q),pt=g.project(worldPoint(q,[b.mid[0],b.size[1]+3,b.mid[2]]))
+    if(pt[0]>22&&pt[0]<vw-22&&pt[1]>58&&pt[1]<vh-55){
+     rect(L+pt[0]-17,top+pt[1]-11,34,22,i===selected?'#fc944de6':'#15212bdb',4)
+     txt(name(i),L+pt[0],top+pt[1],12,i===selected?body:pal.text,'center',true)
+    }
+   }
+  }
+  if(!rolling&&!walk){
+   let p=part(),s=stats(p)
+   if(tab===1){
+    const point=q=>g.project(worldPoint(p,[q[0],s.size[1]+5,q[2]]))
+    let c=[obj.x,0,obj.z],a=point(c),n=rot(Z,obj.angle*rad)
+    let inclined=[1,3,7].includes(op),axis=rot(X,obj.angle*rad),slope=cos(obj.tilt*rad)
+    if(inclined&&abs(slope)>.05){
+     const dy=op===3?obj.deep/2-obj.rise:s.size[1]/2-obj.rise
+     c=add(c,mul(axis,dy*Math.tan(obj.tilt*rad)));a=point(c)
+    }
+    if(a[0]>0&&a[0]<vw&&a[1]>0&&a[1]<vh){
+     ctx.save();ctx.beginPath();ctx.rect(L,top,vw,vh);ctx.clip()
+     if([0,2,4,5].includes(op)){
+      let b=point(add(c,mul(n,220))),d=point(add(c,mul(n,-220)))
+      ctx.setLineDash([6,5]);stroke(L+b[0],top+b[1],L+d[0],top+d[1],hot,2);ctx.setLineDash([])
+     }else if(op===8){
+      let pts=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([dx,dz])=>g.project(worldPoint(p,add([c[0],s.size[1]+3+obj.rise,c[2]],rot([dx*obj.len/2,0,dz*obj.wide/2],obj.angle*rad)))))
+      let prev=pts.at(-1)
+      for(let q of pts){stroke(L+prev[0],top+prev[1],L+q[0],top+q[1],teal,2);prev=q}
+     }else if([1,3,7].includes(op)){
+      const rim=t=>point(add(c,add(mul(axis,obj.r*cos(t)/max(.05,slope)),mul(n,obj.r*sin(t)))))
+      let b=rim(0)
+      for(let j=1;j<=32;j++){let d=rim(j*PI/16);stroke(L+b[0],top+b[1],L+d[0],top+d[1],hot,2);b=d}
+     }
+     let x=L+a[0],y=top+a[1]
+     rect(x-4,y-4,8,8,hot,4);rect(x+10,y-26,114,24,body,3);txt(fmt(obj.x,1)+' , '+fmt(obj.z,1),x+17,y-14,12,hot)
+     ctx.restore()
+    }
+   }
+   let j=0
+   for(let [i,q] of w.parts.entries()){
+    if(j>6)break
+    button(name(i),X0+j*54,bottom-48,49,30,()=>choose(i),i===selected,13);j++
+   }
+  }
+  if(tab===4){
+   rect(X0,bottom-189,292,132,'#111d28ef',6)
+   let v=(w.volts[obj.probe]||0)-(w.volts[obj.ref]||0)
+   txt('CH1     '+fmt(v,3)+' V     2 V/div    20 ms/div',X0+12,bottom-170,13,teal)
+   for(let i=0;i<10;i++)stroke(X0+11+30*i,bottom-153,X0+11+30*i,bottom-67,edge)
+   for(let i=0;i<6;i++)stroke(X0+11,bottom-151+16*i,X0+281,bottom-151+16*i,edge)
+   let y=u=>bottom-110-clip(u*8,-42,42)
+   for(let i=1;i<w.scope.length;i++)stroke(X0+11+1.5*(i-1),y(w.scope[i-1]),X0+11+1.5*i,y(w.scope[i]),teal,1.5)
+   let k=0
+   for(let d of w.elec.slice(0,12)){
+    let x=R-170,y=top+68+k*28
+    button((k+1)+' '+d.type+'  '+d.a+'→'+d.b,x,y,152,24,((i)=>()=>chooseDev(i))(k),k===el,12);k++
+   }
+  }
+  if(rolling){
+   let f=w.video.image
+   if(fpvMode)rect(L,top,vw,vh,'#0a1116')
+   if(!fpvMode){
+    rect(L+17,top+62,332,215,body,6)
+    txt('FPV   /   '+(f?f.width+' × '+f.height+'    '+fmt(w.video.delay*1000)+' ms':'受信待ち'),L+26,top+79,12,teal)
+   }
+   if(f){
+    if(!fpv||fpv.width!==f.width)fpv=host.canvas(f.width,f.height)
+    if(displayed!==f){
+     let c=fpv.getContext('2d'),img=c.createImageData(f.width,f.height)
+     decodeFrame(f,new Uint32Array(img.data.buffer));c.putImageData(img,0,0);displayed=f
+    }
+    ctx.imageSmoothingEnabled=false
+    if(fpvMode){
+     let width=min(vw,vh*16/9),height=width*9/16
+     ctx.drawImage(fpv,L+(vw-width)/2,top+(vh-height)/2,width,height)
+     txt('FPV   '+f.width+' × '+f.height+'    '+fmt(w.video.delay*1000)+' ms   '+fmt(w.car.v,2)+' m/s',L+21,top+30,14,teal)
+    }else ctx.drawImage(fpv,L+23,top+92,320,180)
+   }
+  }
+  txt('質量  '+fmt(s.mass,3)+' kg',19,bottom+27,14,teal)
+  txt('温度  '+fmt(max(...p.T))+' ℃',173,bottom+27,14)
+  button('スナップ  '+(snap?snap+' mm':'OFF'),308,bottom+11,138,32,()=>snap=({0:1,1:5,5:10,10:0})[snap],false,13)
+  txt(rolling?'↑ ↓ 前後   ← → 操舵   V 映像   Esc 帰還':'右ドラッグ  視点    ホイール  拡大    WASD  歩く',470,bottom+27,13,muted,'left',false,W-605)
+  txt(fps+' fps',W-20,bottom+27,13,teal,'right')
+  if(timer>0&&!help&&!rolling){let x=(L+R)/2;rect(x-190,bottom-98,380,34,body,5);txt(toast,x,bottom-81,14,hot,'center',true,364)}
+  let advice=guideOpen||challenge?guidance(w,lesson,selected,playing,rolling,experiments):null
+  if(originalBench)button('元の作業台へ',514,15,116,36,leaveLab)
+  if(guideOpen&&!help){
+   let b=guides[lesson],x=L+14,y=bottom-192,bw=min(vw-28,670)
+   if(tab===4||rolling)y=bottom-295
+   if(follow)guideStep=advice.step
+   hit.push({x,y,w:bw,h:94,fn:()=>{}})
+   rect(x,y,bw,94,'#101a24fa',6)
+   let caption=advice.done?'達成！':(follow?'次の操作  ':'手順 ')+guideStep+'/'+(b.length-1)
+   txt(caption+'     '+b[0],x+15,y+17,14,teal,'left',true,bw-320)
+   txt(b[guideStep],x+15,y+46,13,muted,'left',false,bw-32)
+   txt(advice.hint,x+15,y+73,15,pal.text,'left',true,bw-32)
+   button(toolsJP[advice.tab]+'を開く',x+bw-320,y+4,100,25,()=>{tab=advice.tab;follow=true},tab!==advice.tab,12)
+   button('自動案内',x+bw-215,y+4,85,25,()=>follow=!follow,follow,12)
+   button('‹',x+bw-120,y+3,34,26,()=>{follow=false;guideStep=max(1,guideStep-1)})
+   button('›',x+bw-81,y+3,34,26,()=>{follow=false;guideStep=min(b.length-1,guideStep+1)})
+   button('×',x+bw-42,y+3,34,26,()=>guideOpen=false)
+  }
+  if(benchmark){
+   rect(L+12,top+56,335,70,body,6)
+   txt('F8    '+(benchmark.ready?'計測終了':'計測中   '+fmt(benchmark.ms/1000)+' s / 10 s'),L+25,top+76,13,teal)
+   txt(benchmark.summary||'加工や移動を続けてください',L+25,top+104,13,pal.text)
+  }
+  if(challenge||help){
+   let done=advice?.done
+   if(help){
+    let x=L+24,y=top+85,b=vw-48
+    hit.push({x,y,w:b,h:344,fn:()=>{}})
+    rect(x,y,b,344,'#101a24fa',10)
+    let goals=['切断・曲げ・4継手。電流を変え、同じ荷重で破断と保持を比較','鍛造後に焼入れし、焼戻しで硬さを下げる','LEDを点灯させた後に直結して焼損','コードでサーボを傾けモーターを回す','映像を3枚以上受信して1 m走行']
+    txt('達成条件   '+goals[lesson],x+24,y+263,13,teal,'left',false,b-48)
+    txt((challenge?'課題':'ガイド')+'  0'+(lesson+1)+'   '+guides[lesson][0],x+24,y+31,20,hot,'left',true,b-100)
+    button('×',x+b-50,y+12,35,34,()=>help=false)
+    guides[lesson].slice(1).forEach((line,i)=>txt((i+1)+'    '+line,x+24,y+79+i*31,15,pal.text,'left',false,b-48))
+    button('‹  前へ',x+24,y+285,87,35,()=>{lesson=(lesson+4)%5;guideStep=1})
+    button('次へ  ›',x+119,y+285,87,35,()=>{lesson=(lesson+1)%5;guideStep=1})
+    button('専用の練習台で開始',x+219,y+285,171,35,openLab,false,13)
+    button(challenge?'挑戦する':'試してみる',x+b-160,y+285,136,35,()=>{help=false;guideOpen=follow=true;guideStep=1;experiments={}},true)
+   }else if(!guideOpen)button((done?'達成   ':'課題   ')+guides[lesson][0],L+20,top+63,256,34,()=>help=true,!!done)
+  }
+ }
+
+ function render(dt=0,elapsed=dt){
+  if(benchmark&&!benchmark.ready&&elapsed>0){
+   let b=benchmark
+   b.ms+=elapsed*1000;b.times.push(elapsed*1000)
+   if(b.ms>=10000){
+    let sorted=b.times.slice().sort((a,b)=>a-b)
+    b.ready=true
+    b.summary=fmt(b.times.length*1000/b.ms)+' fps   p95 '+fmt(sorted[Math.floor(sorted.length*.95)])+' ms   最大 '+fmt(sorted.at(-1))+' ms'
+    if(host.record)host.record(b)
+   }
+  }
+  now+=elapsed;timer-=dt;frames++
+  if(now-clock>=1){fps=round(frames/(now-clock));frames=0;clock=now}
+  if(playing){
+   let link
+   simRemainder+=dt*1000
+   for(;simRemainder>=1;simRemainder--){
+    try{link=propagate(w,.001,key,rolling)}
+    catch(e){
+     simRemainder=0;playing=rolling=false;link=null;info(e.message);break
+    }
+    w.scope.push((w.volts[obj.probe]||0)-(w.volts[obj.ref]||0))
+    if(w.scope.length>181)w.scope.shift()
+   }
+   if(link&&rolling)transmit(w,link,w.video,(x,y)=>{
+    if(cam?.W!==x)cam=raster(x,y)
+    return cameraView(cam,w)
+   })
+  }
+  meltStep(w,dt)
+  cool+=dt
+  if(cool>=.15){
+   thermalWorld(w,min(cool,.25))
+   cool=0
+  }
+  if(host.surface)ctx.clearRect(L,top,vw,vh)
+  if(rolling&&fpvMode){hud();return}
+  let dir=[sin(A)*cos(B),sin(B),cos(A)*cos(B)],pos=add(target,mul(dir,D)),aim=target
+  if(walk){
+   let speed=dt*1700
+   walkPos=add(walkPos,rot([((key.d||0)-(key.a||0))*speed,0,((key.s||0)-(key.w||0))*speed],-A))
+   walkPos[0]=clip(walkPos[0],-3800,3800);walkPos[2]=clip(walkPos[2],-3800,3800)
+   pos=walkPos;aim=sub(pos,dir)
+  }
+  if(rolling){aim=[w.car.x*1000,-780,w.car.z*1000];pos=add(aim,rot([0,600,880],w.car.a))}
+  let k=pos.join()+aim.join()+rolling+walk
+  let signature=w.parts.map(p=>[stats(p),p.a,...p.pos,p.broken,...p.T])
+  let staticWork=k===cache&&workCache&&signature.length===workState.length&&signature.every((s,i)=>s.every((v,j)=>v===workState[i][j]))
+  if(!staticWork)workCache=null
+  if(k!==cache){
+   g.look(pos,aim,rolling||walk?65:48);if(rolling)simpleRoom(g);else room(g,true)
+   if(!rolling){base=g.save(base);cache=k}else cache=null
+  }else if(!workCache)g.load(base)
+  // Thermal dilation, camera and transforms are part of staticWork.
+  // Electrical and moving hardware can still change over a stationary part.
+  let fixtures=!rolling&&[
+   w.radius,w.car.steering,
+   ...w.elec.flatMap(e=>[e,e.mount,e.type,e.a,e.b,...e.pos,e.burn,e.angle,e.type==='LED'&&e.I>.001]),
+   ...w.axles.flatMap(a=>[a,a.part,a.role,a.x]),
+   ...w.links.flatMap(j=>[j,j.a,j.b,j.broken,j.anchor,j.width,j.length])
+  ]
+  let repaint=!staticWork||!fixtureState||fixtures.length!==fixtureState.length||fixtures.some((v,i)=>v!==fixtureState[i])
+  if(!workCache&&!rolling){
+   drawParts(g,w,false,'body');workCache=bodyBuffer=g.save(bodyBuffer);workState=signature
+  }
+  if(repaint){
+   if(staticWork)g.load(workCache)
+   drawParts(g,w,rolling,rolling?'all':'fixtures')
+   fixtureState=fixtures
+  }
+  if(repaint||!host.surface)sceneCtx.putImageData(image,L,top)
+  hud()
+ }
+ function down(x,y,right=false){
+  mx=x;my=y
+  for(let b of [...hit].reverse())if(x>=b.x&&y>=b.y&&x<b.x+b.w&&y<b.y+b.h){
+   try{b.fn()}catch(e){info(e.message)}return
+  }
+  if(help||rolling||x<L||y<top||x>=R||y>=bottom)return
+  if(ruler&&!right){
+   let q=g.pick(x-L,y-top)
+   if(q){if(ruler.length===2)ruler=[];ruler.push(q)}
+   return
+  }
+  let idx=g.ids[Math.floor(y-top)*vw+Math.floor(x-L)]-1
+  if(walk&&!right&&idx>=0){choose(idx);focus();return}
+  if(right||idx<0||walk){drag={x,y,A,B};return}
+  choose(idx)
+  let p=part(),s=stats(p),h=p.pos[1]+s.size[1]+3,q=g.ray(x-L,y-top,h),d=rot(sub(q,p.pos),-p.a)
+  let fix=a=>snap?round(a/snap)*snap:+a.toFixed(2)
+  obj.x=fix(d[0]);obj.z=fix(d[2])
+  drag={x,y,h,q,pos:p.pos.slice(),fix}
+ }
+ function move(x,y){
+  mx=x;my=y
+  if(!drag)return
+  let d=drag
+  if(!d.q){A=d.A-(x-d.x)*.008;B=clip(d.B+(y-d.y)*.008,walk?-1.4:.05,1.55);return}
+  if(hypot(x-d.x,y-d.y)<4)return
+  if(!d.saved){checkpoint();d.saved=true}
+  let delta=sub(g.ray(x-L,y-top,d.h),d.q)
+  displace(w,rigidIsland(w,selected),sub(add(d.pos,delta.map(d.fix)),part().pos))
+ }
+ function press(k,on,ctrl=false){
+  k=k.toLowerCase().replace('arrow','')
+  key[k]=on?1:0
+  if(!on)return
+  if(k==='v'&&rolling)fpvMode=!fpvMode
+  else if(k==='m'&&!rolling)ruler=ruler?null:[]
+  else if(k==='f8')benchmark=benchmark?null:{ms:0,times:[],W,H}
+  else if(ctrl&&k==='z')back()
+  else if(k==='f'||k==='escape'){help=false;ruler=null;focus()}
+  else if(k===' ')run()
+  else if(k==='enter'&&tab===1&&!help)act(process,ops[op]+'しました')
+  else if('wasd'.includes(k)&&!rolling){if(!walk){walk=true;B=.25;A=0}}
+  else if(k==='tab')choose(selected+1)
+  else if(k==='delete')removePart()
+ }
+ return {render,down,move,up:()=>drag=null,press,wheel:d=>D=clip(D*exp(d*.001),70,4000),world:()=>w,buttons:()=>hit}
+}
+if(typeof document!=='undefined'){
+ const canvas=document.getElementById('screen')
+ function createCanvas(w,h){let c=document.createElement('canvas');c.width=w;c.height=h;return c}
+ function editor(text,accept){
+  const dlg=document.createElement('dialog')
+  dlg.style.cssText='margin:auto;padding:25px;background:#17232e;color:white;border:1px solid #506070;border-radius:12px;font:16px sans-serif'
+  dlg.innerHTML='<b>AVR　プログラム</b><br><br><textarea spellcheck="false" style="padding:15px;color:#72efd5;background:#09121a;font:17px monospace" cols="46" rows="15"></textarea><br><br><button style="padding:10px 22px">反映する</button>　<button style="padding:10px 22px">キャンセル</button>'
+  let area=dlg.querySelector('textarea');area.value=text
+  let buttons=dlg.querySelectorAll('button');buttons[0].onclick=()=>{accept(area.value);dlg.close()};buttons[1].onclick=()=>dlg.close()
+  document.body.append(dlg);dlg.onclose=()=>dlg.remove();dlg.showModal();area.focus()
+ }
+ function resize(){
+  let s=max(1120/innerWidth,760/innerHeight)
+  canvas.width=round(innerWidth*s);canvas.height=round(innerHeight*s)
+ }
+ resize()
+ const surface=createCanvas(canvas.width,canvas.height)
+ canvas.before(surface)
+ surface.style.cssText='position:fixed;inset:0;pointer-events:none'
+ canvas.style.cssText='position:relative'
+ const host={surface,record:report=>{
+  const link=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(report)],{type:'application/json'}))
+  link.href=url;link.download='Forge-timing.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+ },canvas:createCanvas,edit:editor,ask:(t,v,f)=>{let a=prompt(t,v);if(a!==null)f(a)},save:(k,s)=>localStorage.setItem('forge1:'+k,s),load:k=>{let s=localStorage.getItem('forge1:'+k);if(!s)throw Error('このスロットには保存がありません');return s}}
+ let app=game(canvas,host),last=performance.now()
+ const coords=e=>[e.clientX*canvas.width/innerWidth,e.clientY*canvas.height/innerHeight]
+ canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);app.down(...coords(e),e.button!==0)}
+ canvas.onpointermove=e=>app.move(...coords(e));canvas.onpointerup=canvas.onpointercancel=app.up
+ canvas.oncontextmenu=e=>e.preventDefault();canvas.onwheel=e=>app.wheel(e.deltaY)
+ window.onkeydown=e=>{if(document.querySelector('dialog'))return;if(e.key==='Tab'||e.key===' ')e.preventDefault();if(!e.repeat)app.press(e.key,true,e.ctrlKey||e.metaKey)}
+ window.onkeyup=e=>app.press(e.key,false)
+ window.onblur=()=>{for(let k of ['w','s','a','d','up','down','left','right'])app.press(k,false)}
+ function update(time){let elapsed=max(0,(time-last)/1000);last=time;app.render(min(elapsed,.05),elapsed);requestAnimationFrame(update)}
+ requestAnimationFrame(update)
+}
+
+</script></html>
