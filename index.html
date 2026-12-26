@@ -1,4 +1,4 @@
-<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>FORGE | 工作室</title><style>*{margin:0}body{overflow:hidden;background:#151d24}canvas{display:block;width:100vw;height:100vh}</style><canvas id="screen"></canvas><script>
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FORGE | 風の開拓地</title><style>*{margin:0}body{overflow:hidden;background:#151d24}canvas{display:block;width:100vw;height:100vh}</style><canvas id="screen"></canvas><script>
 // rho kg/m³, E GPa, ys/uts MPa, H scale as noted, mp °C (solidus), k W/mK,
 // cp J/kgK, sigma MS/m, alpha µm/mK, latent kJ/kg. null = no distinct transition.
 const ref='https://www.makeitfrom.com/material-properties/', steels='https://www.makeitfrom.com/compare/Cold-Drawn-1018-Carbon-Steel/Hot-Rolled-1045-Carbon-Steel'
@@ -1123,8 +1123,10 @@ function tint(c,f=1,h=0){
 }
 function raster(W,H,pixels=new Uint32Array(W*H)){
  let zbuf=new Float32Array(W*H),ids=new Int32Array(W*H)
+ let nearPlane=3,haze=false
  let eye,u,v,f,lens,cx=W/2,cy=H/2,id=0
- function look(at,target,fov=48){
+ function look(at,target,fov=48,near=3){
+  nearPlane=near;haze=near<1
   eye=at;f=unit(sub(target,eye));u=unit(cross(f,Y));v=cross(f,u)
   lens=H/(2*Math.tan(fov*rad/2))
   zbuf.fill(0);pixels.fill(tint(ink));ids.fill(0)
@@ -1199,12 +1201,16 @@ function raster(W,H,pixels=new Uint32Array(W*H)){
    hot=65*max(0,dot(n,refl))**12
   }
   let col=tint(color,L,hot)
+  if(haze){
+   let fog=clip((dot(sub(a,eye),f)-23)/105,0,.94)
+   col=pack((col&255)*(1-fog)+192*fog,((col>>8)&255)*(1-fog)+221*fog,((col>>16)&255)*(1-fog)+218*fog)
+  }
   let clipped=false
-  for(let q of F)if((q[0]-eye[0])*f[0]+(q[1]-eye[1])*f[1]+(q[2]-eye[2])*f[2]<3){clipped=true;break}
+  for(let q of F)if((q[0]-eye[0])*f[0]+(q[1]-eye[1])*f[1]+(q[2]-eye[2])*f[2]<nearPlane){clipped=true;break}
   if(clipped){
-   let next=[],prev=F.at(-1),pd=dot(sub(prev,eye),f)-3
+   let next=[],prev=F.at(-1),pd=dot(sub(prev,eye),f)-nearPlane
    for(let q of F){
-    let d=dot(sub(q,eye),f)-3
+    let d=dot(sub(q,eye),f)-nearPlane
     if((d>=0)!==(pd>=0))next.push(add(prev,mul(sub(q,prev),pd/(pd-d))))
     if(d>=0)next.push(q)
     prev=q;pd=d
@@ -1747,6 +1753,754 @@ function mountTouch(app,canvas,surface){
  refresh();setInterval(refresh,125)
 }
 
+// Windward: distances in metres, forces in N, time in seconds.
+const modulesWild=[
+ ['タイヤ対',[3,1,0],12,'地面を走るための左右の車輪'],
+ ['モーター',[1,3,1],16,'車輪を駆動。追加すると加速が向上'],
+ ['パルス砲',[1,2,1],6,'近い敵を自動照準。追加で連射'],
+ ['主翼対',[4,2,1],10,'左右合計 10 m²。速度で揚力が増す'],
+ ['推進器',[2,3,2],14,'空中でも推力を出せるプロペラ'],
+ ['装甲',[0,3,0],22,'耐久 +65。重くなると離陸しにくい'],
+ ['回収磁石',[2,1,1],5,'走行中も周囲の資源を自動回収'],
+ ['修理器',[2,2,2],9,'被弾しない時間に耐久を回復']
+]
+const lootNames=['木材','鉄鉱','結晶']
+const towersWild=[[0,-78,'草原の塔'],[144,42,'琥珀の塔'],[-130,110,'霧の塔'],[-92,-226,'嵐の中枢']]
+const wd=(a,b)=>hypot(a.x-b.x,a.z-b.z)
+function wildRandom(x,z,n=0){
+ let a=Math.imul(x,374761393)+Math.imul(z,668265263)+Math.imul(n,1442695041)
+ a=Math.imul(a^a>>>13,1274126177)
+ return ((a^a>>>16)>>>0)/4294967296
+}
+function groundWild(x,z){
+ return (1.55*sin(x*.062)*cos(z*.054)+1.3*sin(z*.081+x*.024)+.6*sin(x*.14+z*.07))*clip((hypot(x,z)-9)/32,0,1)
+}
+function wildStats(s){
+ let count=modulesWild.map(()=>0),mass=44
+ for(let v of s.slots)if(v>=0){count[v]++;mass+=modulesWild[v][2]}
+ let [tires,motor,gun,wings,prop,armor,magnet,heal]=count
+ let area=10*wings,weight=mass*9.81,drag=.52+.075*s.slots.filter(x=>x>=0).length
+ let takeoff=area?sqrt(weight/(.6125*area*1.12)):Infinity
+ let thrust=315*prop,drive=tires?min(320*motor,weight*.85):0
+ return {mass,area,drag,weight,takeoff,thrust,drive,gun,heal,magnet,tires,maxHP:100+65*armor}
+}
+function wildScene(){
+ return {version:1,x:0,z:3,y:0,a:0,v:0,vy:0,hp:100,t:0,bag:[0,0,0],slots:Array(15).fill(-1),nodes:{},kills:0,flags:[],enemies:[],shots:[],cool:0,hurt:0,dead:0,travel:0,air:0,wave:0,flight:false,mark:null,cruise:false,auto:false,found:0}
+}
+function installWild(s,slot,k){
+ if(slot<0||slot>=15||!Number.isInteger(slot)||k< -1||k>=modulesWild.length)throw Error('位置を選択してください')
+ let old=s.slots[slot],cost=modulesWild[k]?.[1]||O,refund=modulesWild[old]?.[1]||O
+ let bag=s.bag.map((n,i)=>n+refund[i]-cost[i])
+ if(bag.some(v=>v<0))throw Error('不足  '+bag.map((n,i)=>n<0?lootNames[i]+' ×'+(-n):'').filter(Boolean).join('  '))
+ let before=wildStats(s)
+ s.bag=bag;s.slots[slot]=k
+ let after=wildStats(s)
+ s.hp=clip(s.hp+after.maxHP-before.maxHP,1,after.maxHP)
+ if(!after.area)s.flight=false
+}
+function wildPickups(s,radius=62){
+ let list=[]
+ function add(x,z,type,amount,id){
+  if((s.nodes[id]||0)>s.t||hypot(x-s.x,z-s.z)>radius)return
+  list.push({x,z,type,amount,id,y:groundWild(x,z)})
+ }
+ add(-2,0,0,6,'a');add(2,-2,1,6,'b');add(0,-5,2,3,'c')
+ for(let i=Math.floor((s.x-radius)/13);i<=Math.floor((s.x+radius)/13);i++)
+ for(let j=Math.floor((s.z-radius)/13);j<=Math.floor((s.z+radius)/13);j++){
+  let x=(i+.16+.68*wildRandom(i,j))*13,z=(j+.16+.68*wildRandom(i,j,1))*13
+  if(hypot(x,z)<12)continue
+  let type=Math.floor(wildRandom(i,j,2)*3)
+  add(x,z,type,type===2?2:4,i+','+j)
+ }
+ return list
+}
+// Sky circuit is optional. Its beacons are aligned with the incoming leg.
+const skyPath=[[0,-125],[0,-202],[0,-289],[37,-386],[115,-463],[214,-508],[322,-508],[432,-466]]
+function skyRing(i){
+ let [x,z]=skyPath[i],[u,v]=skyPath[i-1]||[0,0],d=hypot(x-u,z-v)
+ return {x,z,y:groundWild(x,z)+27,nx:(x-u)/d,nz:(z-v)/d,name:'空の輪 '+(i+1)+'/'+skyPath.length}
+}
+function skyPass(s,oldX,oldZ,event){
+ let r=skyRing(s.race.index)
+ let side=(x,z)=>(x-r.x)*r.nx+(z-r.z)*r.nz
+ let d=side(s.x,s.z),last=side(oldX,oldZ)
+ if(last*d>0||last===d||s.y<1)return
+ let k=d/(d-last)
+ if(hypot(s.x+(oldX-s.x)*k-r.x,s.z+(oldZ-s.z)*k-r.z,groundWild(s.x,s.z)+s.y+1-r.y)>9)return
+ s.bag[2]+=2
+ if(++s.race.index===skyPath.length){
+  let elapsed=s.t-s.race.start
+  s.record=min(s.record||Infinity,elapsed)
+  s.race=null
+  event('完走 '+elapsed.toFixed(1)+' 秒   ベスト '+s.record.toFixed(1)+' 秒','loot')
+ }else event('通過！ 結晶 +2','loot')
+}
+function wildTarget(s){
+ if(s.race)return skyRing(s.race.index)
+ let i=s.flags.length
+ return s.mark|| (i<4?{x:towersWild[i][0],z:towersWild[i][1],name:towersWild[i][2]}:{x:0,z:0,name:'工房'})
+}
+function wildGoal(s){
+ if(s.race)return '金の輪をくぐろう   '+(s.t-s.race.start).toFixed(1)+' 秒' 
+ let m=wildStats(s)
+ if(s.flags.length===4)return '全域解放   自由に探索・改造しよう'
+ if(!m.drive&&!m.thrust){
+  let k=!m.tires?0:1,need=modulesWild[k][1].findIndex((v,i)=>s.bag[i]<v)
+  return need>=0?'近くの'+lootNames[need]+'を集めよう':'「組立」で'+modulesWild[k][0]+'を取り付けよう'
+ }
+ if(!m.gun){
+  let need=modulesWild[2][1].findIndex((v,i)=>s.bag[i]<v)
+  return need<0?'「組立」でパルス砲を追加しよう':'砲の材料に'+lootNames[need]+'を集めよう'
+ }
+ if(s.mark)return s.mark.name+'に向かおう'
+ if(s.flight&&s.y<1)return '前進で加速。離陸目安 '+Math.ceil(m.takeoff*3.6)+' km/h'
+ if(s.auto&&!s.kills)return '自動射撃中。塔の赤い警備機に近づこう'
+ if(!s.kills)return '赤い警備機に近づき、攻撃を長押し'
+ return towersWild[s.flags.length][2]+'の周りの敵を倒して塔に近づこう'
+}
+function wildStep(s,key,dt,event=()=>{}){
+ let m=wildStats(s),ride=m.drive||m.thrust
+ s.t+=dt;s.hurt=max(0,s.hurt-dt);s.cool=max(0,s.cool-dt)
+ if(s.dead>0){
+  s.dead=max(0,s.dead-dt)
+  if(!s.dead){s.hp=m.maxHP;s.x=0;s.z=3;s.a=0;s.v=s.y=s.vy=0;s.flight=false;s.shots=[];s.enemies=s.enemies.filter(e=>e.guard!==undefined);event('工房で修復完了。資源と機体はそのまま')}
+  return
+ }
+ let base=groundWild(s.x,s.z),grounded=s.y<.02
+ let gas=clip((key.up||0)-(key.down||0),-1,1)
+ let turn=(key.right||0)-(key.left||0)
+ if(turn||gas)s.cruise=false
+ if(s.cruise){
+  let q=wildTarget(s),d=wd(q,s),a=Math.atan2(q.x-s.x,s.z-q.z)-s.a
+  a=Math.atan2(sin(a),cos(a))
+  if(d<48)s.flight=false
+  if(d<5){s.cruise=false;s.v=0}
+  else{
+   turn=clip(a*2,-1,1)
+   let target=abs(a)>.55?0:min(s.flight?24:13,(d-3)*.76)
+   gas=ride?clip((target-s.v)*.65,-1,1):target>0?1:0
+  }
+ }
+ s.bank=(s.bank||0)+(turn-(s.bank||0))*min(1,dt*6)
+ s.a+=turn*dt*(ride?1.95/(1+abs(s.v)*.034):2.95)
+ let fx=sin(s.a),fz=-cos(s.a)
+ if(!ride)s.v=gas*5.6
+ else{
+  let q=.6125*s.v*s.v,cl=s.flight?1.12:.08
+  let drag=q*(m.drag+.055*cl*cl*m.area)
+  let slope=groundWild(s.x+fx,s.z+fz)-base
+  let force=gas*(m.thrust+(grounded?m.drive:0))-(grounded&&gas?m.weight*slope:0)
+  s.v+=dt*force/m.mass
+  let brake=grounded?(gas===0?2.4:.18):0
+  s.v=Math.sign(s.v)*max(0,abs(s.v)-dt*(drag/m.mass+brake))
+  s.v=clip(s.v,-8,46)
+ }
+ let lift=s.v>0?.6125*s.v**2*m.area*(s.flight?1.12:.08):0
+ // Automatic pitch trim limits climb and helps novice pilots level out.
+ let acc=(min(lift,m.weight*1.65)-m.weight)/m.mass
+ s.vy+=dt*(acc-s.vy*.9-max(0,s.y-24)*2)
+ let oldX=s.x,oldZ=s.z
+ s.x+=fx*s.v*dt;s.z+=fz*s.v*dt;s.travel+=abs(s.v)*dt
+ s.y=max(0,base+s.y+s.vy*dt-groundWild(s.x,s.z))
+ if(!s.y)s.vy=0
+ if(s.y>1)s.air+=dt
+ if(s.race)skyPass(s,oldX,oldZ,event)
+ if(s.mark&&wd(s,s.mark)<5)s.mark=null
+ if(s.hurt<=0)s.hp=min(m.maxHP,s.hp+dt*(hypot(s.x,s.z)<10?24:1+4*m.heal))
+ if(s.t>=s.wave){
+  s.wave=s.t+.25
+  for(let id in s.nodes)if(s.nodes[id]<=s.t)delete s.nodes[id]
+  if(s.y<3&&(s.travel>.1||m.magnet)){
+   for(let n of wildPickups(s,5+m.magnet*3)){
+    s.nodes[n.id]=s.t+80;s.bag[n.type]+=n.amount;s.found++
+    event(lootNames[n.type]+' +'+n.amount,'loot',n)
+   }
+  }
+  let i=s.flags.length
+  if(i<4&&!(s.spawned>i)){
+   let [x,z]=towersWild[i]
+   for(let k=0;k<2+i;k++){
+    let boss=i===3&&k===0,hp=boss?270:36+9*i
+    s.enemies.push({x:x+sin(k*2.4)*10,z:z+cos(k*2.4)*10,hp,max:hp,guard:i,boss,cd:1+k*.2,y:2})
+   }
+   s.spawned=i+1
+  }
+  s.enemies=s.enemies.filter(e=>e.guard!==undefined||wd(e,s)<100)
+  if(hypot(s.x,s.z)>30&&s.t>=(s.patrol||0)&&s.enemies.every(e=>wd(e,s)>36)){
+   s.patrol=s.t+18
+   s.enemies.push({x:s.x+fx*24,z:s.z+fz*24,hp:32,max:32,y:2,cd:2})
+  }
+ }
+ let near=Infinity,aim=null
+ const height=groundWild(s.x,s.z)+s.y+1.1
+ function launch(a,b,player){
+  let y=player?height:a.y+groundWild(a.x,a.z),ty=player?b.y+groundWild(b.x,b.z):height
+  let x=b.x-a.x,z=b.z-a.z,d=max(.1,hypot(x,z,ty-y)),k=(player?66:14)/d
+  s.shots.push({x:a.x,z:a.z,y,vx:x*k,vz:z*k,vy:(ty-y)*k,life:player?.68:3,player,damage:player?12:a.boss?14:7})
+  if(player)event('','fire')
+ }
+ for(let e of s.enemies){
+  let d=wd(e,s),dy=height-groundWild(e.x,e.z)
+  let range=hypot(d,dy-e.y)
+  if(range<near){near=range;aim=e}
+  if(d>36||hypot(s.x,s.z)<14)continue
+  e.y+=clip(dy-e.y,-2*dt,2*dt);e.y=max(1.7,e.y)
+  let speed=clip(d-9,-2,4)*dt/max(.1,d)
+  e.x+=(s.x-e.x)*speed;e.z+=(s.z-e.z)*speed
+  e.cd-=dt
+  if(e.cd<=0&&range<26){launch(e,s,false);e.cd=e.boss?.9:2.4}
+ }
+ if((s.auto||key.fire)&&s.cool<=0){
+  let powered=m.gun>0
+  if(aim&&near<(powered?38:17)){
+   launch(s,aim,true);s.cool=powered?.31/(1+.6*(m.gun-1)):.8
+  }else if(key.fire){
+   launch(s,{x:s.x+fx*20,z:s.z+fz*20,y:s.y+1.1},true);s.cool=.38
+  }
+ }
+ for(let b of s.shots){
+  b.life-=dt;b.x+=b.vx*dt;b.z+=b.vz*dt;b.y+=b.vy*dt
+  if(b.player){
+   for(let e of s.enemies)if(e.hp>0&&hypot(wd(e,b),e.y+groundWild(e.x,e.z)-b.y)<(e.boss?2.4:1.35)){
+    e.hp-=b.damage;b.life=0;e.flash=.12
+    if(e.hp<=0){
+     s.kills++;s.bag[1]+=2;s.bag[2]++;event('撃破  鉄鉱 +2   結晶 +1','kill',e)
+    }
+    break
+   }
+  }else if(hypot(wd(b,s),b.y-height)<1.18){
+   b.life=0;s.hurt=4;s.hp-=b.damage;event('','hit')
+  }
+  if(b.y<groundWild(b.x,b.z))b.life=0
+ }
+ s.shots=s.shots.filter(b=>b.life>0)
+ s.enemies=s.enemies.filter(e=>e.hp>0)
+ for(let e of s.enemies)e.flash=max(0,(e.flash||0)-dt)
+ let i=s.flags.length
+ if(i<4&&s.spawned>i&&s.y<4&&hypot(s.x-towersWild[i][0],s.z-towersWild[i][1])<12&&!s.enemies.some(e=>e.guard===i)){
+  s.cruise=false;s.flags.push(i);s.hp=m.maxHP;s.bag=s.bag.map(x=>x+5);s.mark=null
+  event(i===3?'嵐の中枢を停止！  全域解放':towersWild[i][2]+' 解放  全資源 +5','win')
+ }
+ if(s.hp<=0){s.cruise=false;s.race=null;s.dead=2;s.hp=0;event('機体損傷   工房に帰還中')}
+}
+
+const wildColors=[0x2f8261,0x697589,0x22cee5],partColors=[0x273445,0xf49237,0x557689,0xffdf94,0x21abae,0x9aabb4,0xd24f39,0x7fbf51]
+function landscape(g,s,orbit=0,elevation=.225,zoom=1,inspect=false){
+ let {block:B,rod:R,face:F,project}=g
+ let a=s.a+orbit,stats=wildStats(s),ride=stats.drive||stats.thrust
+ let floor=groundWild(s.x,s.z),h=floor+s.y
+ let range=(inspect?7.5:ride?9:6.7)*zoom*max(1,.82*g.H/g.W)
+ let dy=range*sin(elevation),flat=range*cos(elevation)
+ let eye=[s.x-sin(a)*flat,h+1.1+dy,s.z+cos(a)*flat]
+ eye[1]=max(eye[1],groundWild(eye[0],eye[2])+1)
+ let aim=[s.x,h+(inspect?.72:1.45),s.z]
+ g.look(eye,aim,57,.12)
+ let horizon=project(add(eye,[sin(a)*100,0,-cos(a)*100]))[1]
+ for(let y=0;y<g.H;y++){
+  let k=clip((horizon-y)/g.H*2.3,0,1)
+  g.pixels.fill(pack(205-133*k,232-66*k,228-10*k),y*g.W,(y+1)*g.W)
+ }
+ function visible(x,z,r){
+  let dx=x-eye[0],dz=z-eye[2],d=dx*sin(a)-dz*cos(a)
+  return d+r> -dy&&abs(dx*cos(a)+dz*sin(a))<max(0,d+dy)*.6*g.W/g.H+r
+ }
+ function cone(x,y,z,r,height,color,segments=7,cap=0){
+  let ring=[]
+  for(let i=0;i<segments;i++){
+   let t=i*2*PI/segments;ring.push([x+cos(t)*r,y,z+sin(t)*r])
+  }
+  let upper=ring.map(v=>[x+(v[0]-x)*cap,y+height,z+(v[2]-z)*cap])
+  for(let i=0;i<segments;i++){
+   let j=(i+1)%segments
+   F(cap?[ring[i],upper[i],upper[j],ring[j]]:[ring[i],upper[i],ring[j]],color)
+  }
+  if(cap)F(upper.reverse(),color)
+ }
+ function shadow(x,z,r){
+  let v=[]
+  for(let i=0;i<10;i++){
+   let t=i*.62832,X=x+cos(t)*r,Z=z-sin(t)*r*.65
+   v.push([X,groundWild(X,Z)+.065,Z])
+  }
+  F(v,0x557f52)
+ }
+ for(let i=0;i<30;i++){
+  let t=i*PI/15,x=s.x+cos(t)*118,z=s.z+sin(t)*118
+  if(!visible(x,z,30))continue
+  let n=wildRandom(i,3),high=15+19*n
+  cone(x,-9,z,30,high,0x536782,6)
+  cone(x,-9+high*.68,z,9.8,high*.33,0xfafffe,6)
+  if(i%3===0)for(let j=0;j<3;j++)B(x+j*7,33+10*n+j%2*2,z,12,3+j,9,0xffffff)
+ }
+ const step=5,ix=Math.floor(s.x/step),iz=Math.floor(s.z/step)
+ let terrain=(x,z)=>[x,groundWild(x,z),z]
+ for(let i=ix-19;i<=ix+19;i++)for(let j=iz-19;j<=iz+19;j++){
+  let x=i*step,z=j*step
+  if(!visible(x,z,10))continue
+  let p=terrain(x,z),q=terrain(x,z+step),r=terrain(x+step,z+step),t=terrain(x+step,z)
+  let n=wildRandom(i,j),palette=x>67?[0xcf9c5e,0xd8ad69,0xdba860]:z< -135?[0x74958a,0x89ada3,0x80a69b]:x< -65?[0x6aa37e,0x78ab89,0x67977b]:[0x91b962,0x9abc66,0xa6c76b]
+  let col=palette[Math.floor(n*3)]
+  F([p,q,r],col);F([p,r,t],col)
+  if(hypot(x-s.x,z-s.z)<26&&n>.24){
+   for(let k=0;k<4;k++){
+    let X=x+wildRandom(i,j,k+1)*5,Z=z+wildRandom(j,i,k+5)*5,y=groundWild(X,Z)
+    F([[X-.07,y-.05,Z],[X+.09,y-.05,Z],[X+.1,y+.22*n,Z]],k===2&&n>.86?0xffdc80:0x729847)
+   }
+  }
+ }
+ for(let o of wildPickups(s,79)){
+  let {x,y,z,type}=o
+  if(!visible(x,z,4))continue
+  let d=wd(s,o),n=wildRandom(round(x),round(z))
+  if(d<35)shadow(x,z,1.25)
+  if(type===0){
+   let H=3+n*2.8
+   if(d<45)B(x,y+.7,z,.42,2,.42,0x855436)
+   cone(x,y+H*.2,z,H*.37,H*.65,0x246a54)
+   cone(x,y+H*.46,z,H*.28,H*.56,0x368759)
+   if(d<30)cone(x,y+H*.69,z,H*.19,H*.38,0x63a859)
+  }else if(type===1){
+   cone(x,y-.32,z,1.25,1.46,0x667786,6,.55)
+   if(d<36){cone(x+.83,y-.18,z+.47,.67,.87,0x859398,5,.56);B(x,y+1.12,z,.76,.18,.34,0xffae42)}
+  }else{
+   cone(x,y-.28,z,.55,1.93,0x18aec2,5,.83)
+   cone(x,y+1.64,z,.46,.78,0xa3fafe,5)
+   if(d<32){cone(x-.54,y-.1,z+.25,.35,1.42,0x4ddbe8,5,.37);cone(x+.37,y-.1,z+.42,.26,1,0x008599,5,.52)}
+  }
+ }
+ if(hypot(s.x,s.z)<86){
+  B(-8,1.6,-5,5.8,3.2,4.2,0xf2d4a0)
+  B(-8,3.4,-5,6.4,.42,4.9,0x384662)
+  B(-8,1.3,-2.85,3,2.6,.12,0x38586a)
+  for(let i=0;i<5;i++)B(-8,.25+i*.5,-2.75,3,.06,.08,0x192e40)
+  B(-8,2.79,-2.66,3.6,.28,.18,orange)
+  for(let x of [-10.52,-5.48])B(x,1.6,-2.85,.28,3.25,.25,0xdd6730)
+  cone(-10,3.5,-5,.37,3,0x455863,7,.9)
+  for(let i=0;i<3;i++)B(-5.5+i, .42,-1.5,.9,.84,.84,0xc98143)
+  for(let [x,z] of [[8,-9],[15,-17],[-19,-21]]){
+   let y=groundWild(x,z)
+   cone(x,y-.4,z,.56,9.4,0xe7ecdc,8,.36)
+   R([x,y+9,z],[x,y+9,z+.8],.4,orange)
+   for(let j=0;j<3;j++){
+    let t=s.t*.66+j*2*PI/3
+    let tip=k=>[x+cos(t)*k,y+9+sin(t)*k,z+.65]
+    R(tip(0),tip(3.4),.16,white,4);R(tip(3.4),tip(4),.16,orange,4)
+   }
+  }
+ }
+ for(let [i,[x,z]] of towersWild.entries()){
+  if(hypot(x-s.x,z-s.z)>113)continue
+  let y=groundWild(x,z),col=s.flags.includes(i)?0x3ae8bd:0xff6441
+  cone(x,y-.6,z,2.2,10,0x374764,6,.52)
+  for(let k of [1,6,9.6])cone(x,y+k,z,2.3-k*.09,.55,col,6,1)
+  R([x,y+10,z],[x,y+39,z],.17,col,5)
+  for(let j=0;j<4;j++){
+   let t=s.t+j*PI/2
+   B(x+sin(t)*2,y+11,z+cos(t)*2,.7,2,.7,col)
+  }
+ }
+ if(s.race)for(let i=s.race.index;i<skyPath.length;i++){
+  let r=skyRing(i)
+  if(wd(s,r)>137)continue
+  function rim(j){
+   let a=j*PI/12
+   return [r.x+cos(a)*9*r.nz,r.y+9*sin(a),r.z-cos(a)*9*r.nx]
+  }
+  for(let j=0;j<24;j++)R(rim(j),rim(j+1),.42,i===s.race.index?(j%4?0xffb52b:0xfffee0):0x6bb7ca,5)
+ }
+ for(let e of s.enemies){
+  if(!visible(e.x,e.z,3))continue
+  let y=groundWild(e.x,e.z)+e.y+.12*sin(3*s.t),k=e.boss?2:1
+  let tr=q=>add([e.x,y,e.z],mul(rot(q,Math.atan2(e.x-s.x,s.z-e.z)),k))
+  shadow(e.x,e.z,k)
+  B(0,0,0,1.4,.78,1.1,e.flash?white:0x912c3a,tr)
+  B(0,0,.57,1,.42,.1,ink,tr);B(0,0,.65,.62,.22,.1,0xffdd72,tr)
+  for(let side of [-1,1]){
+   B(side*.9,.24,0,.56,.45,1.44,0xef513f,tr)
+   R([side*.9,.45,0],[side*.9,.65,0],.53,ink,8,tr)
+  }
+ }
+ for(let b of s.shots)B(b.x,b.y,b.z,.37,.37,.37,b.player?0xfff17b:0xff3030)
+ shadow(s.x,s.z,ride?1.68:.56)
+ function tr(q){
+  let bank=s.y>1?clip((s.bank||0)*-.36,-.45,.45):0
+  let tilt=clip(s.vy*.03,-.27,.27)
+  let [x,y,z]=rot([q[0],q[2],q[1]-1],bank)
+  return add([s.x,h,s.z],rot([x,1+z*cos(tilt)-y*sin(tilt),y*cos(tilt)+z*sin(tilt)],s.a))
+ }
+ if(ride||s.slots.some(v=>v>=0)){
+  B(0,.74,0,2.35,.42,3.54,ink,tr);B(0,.97,0,2.4,.18,3.58,orange,tr)
+  B(0,1.36,0,1.1,.72,1.2,0xe16726,tr);B(0,1.84,0,1,.42,.91,0x2a576c,tr)
+  B(0,2.08,0,1.22,.12,1.1,white,tr)
+  for(let side of [-1,1]){
+   B(side*.82,.76,1.8,.46,.22,.13,0xff4422,tr)
+   if(stats.tires)for(let z of [-1.2,1.2]){
+    R([side*1.02,.52,z],[side*1.6,.52,z],.54,0x202839,10,tr)
+    R([side*1.58,.52,z],[side*1.64,.52,z],.3,orange,8,tr)
+   }
+  }
+  for(let [idx,k] of s.slots.entries())if(k>=0){
+   let X=(idx%3-1)*.82,Z=(Math.floor(idx/3)-2)*.73
+   B(X,1.2,Z,.72,.32,.63,partColors[k],tr)
+   if(k===2)R([X,1.51,Z],[X,1.51,Z-1.3],.14,metal,7,tr)
+   if(k===3)for(let side of [-1,1]){
+    B(side*2.45,1.28,Z,3.5,.16,1.08,white,tr);B(side*4.12,1.5,Z,.25,.56,1.14,orange,tr)
+   }
+   if(k===4){
+    let t=s.t*30
+    R([X,1.63,Z],[X,1.63,Z+.6],.24,ink,8,tr)
+    R([X+sin(t)*.76,1.63+cos(t)*.76,Z+.64],[X-sin(t)*.76,1.63-cos(t)*.76,Z+.64],.08,orange,4,tr)
+   }
+  }
+ }else{
+  for(let side of [-1,1]){
+   let stride=sin(s.travel*2.6)*side*.23
+   B(side*.19,.35,stride,.28,.65,.31,ink,tr);B(side*.44,.99,-stride,.22,.6,.33,orange,tr)
+   B(side*.19,.12,stride-.08,.31,.23,.46,0x273446,tr)
+  }
+  B(0,1,0,.71,.8,.48,0xf57028,tr);B(0,1,.3,.58,.62,.3,0x3a566c,tr)
+  B(0,1,.47,.45,.13,.06,0x53e9e4,tr)
+  B(0,1.7,0,.67,.59,.61,0xffb036,tr);B(0,1.69,-.12,.7,.23,.57,ink,tr)
+  B(0,1.82,0,.76,.1,.78,0xff9123,tr)
+ }
+ return project
+}
+
+function adventure(canvas,host){
+ const c=canvas.getContext('2d'),navy='#112433',mint='#79edcd',gold='#ffc56c',paper='#f7fcff',muted='#bdd2dc',red='#ff8069'
+ const colors=['#9fe797','#ffd08b','#7eecff']
+ let s=wildScene(),page='',keys={},hit=[],touches=new Map(),messages=[],fx=[],time=0,autoSave=0
+ let H,W,land,g,img,portrait,tiny,orbit=0,pitch=.225,zoom=1,quiet=0,selected=0,slot=7,hush=false,saveFail=false
+ let nearSlot=[7,10,4,6,8,1,13,3,5,9,11,0,2,12,14]
+ let storage='windward-v1'
+ try{
+  let loaded=JSON.parse(host.load(storage)||'null')
+  if(loaded?.version===1&&loaded?.slots?.length===15)s=loaded
+ }catch{}
+ function save(){
+  try{host.save(storage,JSON.stringify(s));saveFail=false}catch{saveFail=true}
+ }
+ function event(msg,type,o){
+  if(msg){messages.push({msg,end:time+2.6});if(messages.length>3)messages.shift()}
+  if(type&&!hush)host.sound?.(type)
+  if(o)for(let i=0;i<11;i++)fx.push({x:o.x,z:o.z,y:groundWild(o.x,o.z)+(type==='kill'?o.y:1),a:i*2.4,v:1+i%4,t:0,col:type==='kill'?gold:colors[o.type]})
+  if(type==='win'){page='win';save()}
+ }
+ function resize(w,h){
+  W=w;H=h;tiny=H<490;portrait=W<750&&!tiny||W<480
+  let scale=min(1.4,host.dpr||1,1500/W,1400/H)
+  canvas.width=round(W*scale);canvas.height=round(H*scale)
+  c.setTransform(scale,0,0,scale,0,0)
+  let k=min(scale,1040/W,920/H)
+  land=host.canvas(round(W*k),round(H*k));let ctx=land.getContext('2d')
+  img=ctx.createImageData(land.width,land.height);g=raster(land.width,land.height,new Uint32Array(img.data.buffer))
+  reset()
+  if(page)renderLand(0)
+ }
+ function reset(){keys={};touches.clear()}
+ function rect(x,y,w,h,col,r=10){
+  c.fillStyle=col;c.beginPath();c.roundRect(x,y,w,h,min(r,w/2,h/2));c.fill()
+ }
+ function label(t,x,y,size=14,col=paper,align='left',width=W,bold=true){
+  c.fillStyle=col;c.font=(bold?'bold ':'')+size+'px "Noto Sans CJK JP",system-ui,sans-serif'
+  c.textAlign=align;c.textBaseline='middle';c.fillText(String(t),x,y,max(1,width))
+ }
+ function dotAt(x,y,r,col){c.fillStyle=col;c.beginPath();c.arc(x,y,r,0,2*PI);c.fill()}
+ function btn(t,x,y,w,h,fn,on=false,sz=14){
+  rect(x,y,w,h,on?gold:'#142c3dea')
+  label(t,x+w/2,y+h/2,sz,on?navy:paper,'center',w-8)
+  hit.push({t,x,y,w,h,fn})
+ }
+ function menu(p){
+  page=p;reset();save()
+  if(p==='build'){
+   slot=nearSlot.find(i=>s.slots[i]<0)??7
+   selected=[0,1,2,3,4,6,5,7].find(i=>!s.slots.includes(i))??2
+  }
+ }
+ function craft(k){
+  try{
+   installWild(s,slot,k)
+   event(k<0?'解体して資源を返却':modulesWild[k][0]+'を装着','loot')
+   slot=nearSlot.find(i=>s.slots[i]<0)??slot
+   selected=[0,1,2,3,4,6,5,7].find(i=>!s.slots.includes(i))??2
+   save()
+  }catch(e){event(e.message)}
+ }
+ function inventory(x,y,w){
+  rect(x,y,w,36,'#102431eb')
+  for(let i=0;i<3;i++){
+   let a=x+w*i/3
+   dotAt(a+12,y+18,4,colors[i]);label(lootNames[i]+' '+s.bag[i],a+21,y+18,13,colors[i],'left',w/3-24)
+  }
+ }
+ function renderLand(dt){
+  let project=landscape(g,s,orbit,pitch,zoom)
+  land.getContext('2d').putImageData(img,0,0)
+  c.drawImage(land,0,0,W,H)
+  const projectAt=(x,y,z)=>{
+   let [u,v,t]=project([x,y,z])
+   return [u*W/g.W,v*H/g.H,t]
+  }
+  for(let e of s.enemies){
+   let [x,y,t]=projectAt(e.x,groundWild(e.x,e.z)+e.y+(e.boss?2.8:1.58),e.z)
+   if(t<=0||wd(e,s)>47)continue
+   rect(x-27,y,54,6,navy);rect(x-26,y+1,52*e.hp/e.max,4,red)
+   if(e.boss)label('ストームガード',x,y-14,13,navy,'center')
+  }
+  if(s.travel<17)for(let o of wildPickups(s,11)){
+   let [x,y,t]=projectAt(o.x,o.y+(o.type?2.6:4.6),o.z)
+   if(t>0&&y>98&&x>28&&x<W-28){
+    rect(x-25,y-12,50,24,'#0e2639ce')
+    label(lootNames[o.type],x,y,12,colors[o.type],'center')
+   }
+  }
+  for(let f of fx){
+   f.t+=dt
+   let d=f.v*f.t,[x,y,z]=projectAt(f.x+sin(f.a)*d,f.y+f.t*(4-6*f.t),f.z+cos(f.a)*d)
+   if(z>0)dotAt(x,y,4*(1-f.t),f.col)
+  }
+  fx=fx.filter(f=>f.t<.9)
+  if(s.hurt>3.72){c.strokeStyle='#ff5b47aa';c.lineWidth=12;c.strokeRect(0,0,W,H)}
+ }
+ function radar(){
+  let r=tiny?32:portrait?39:65,x=W-r-14,y=r+(portrait?108:64)
+  dotAt(x,y,r,'#102535cb');dotAt(x,y,r-3,'#2b5154')
+  c.save();c.beginPath();c.arc(x,y,r-4,0,2*PI);c.clip()
+  function ping(p,color,size,edge=false){
+   let dx=p.x-s.x,dz=p.z-s.z,k=r/(edge?max(50,hypot(dx,dz)*1.14):50)
+   dotAt(x+dx*k,y+dz*k,size,color)
+  }
+  for(let n of wildPickups(s,50))ping(n,colors[n.type],1.9)
+  for(let e of s.enemies)ping(e,red,3.6)
+  ping(wildTarget(s),gold,5,true);ping({x:0,z:0},paper,3)
+  c.translate(x,y);c.rotate(s.a);c.beginPath();c.moveTo(0,-9);c.lineTo(6,6);c.lineTo(0,3);c.lineTo(-6,6);c.fillStyle=paper;c.fill();c.restore()
+  hit.push({t:'地図',x:x-r,y:y-r,w:r*2,h:r*2,fn:()=>menu('map')})
+ }
+ function hud(){
+  let m=wildStats(s),ride=m.drive||m.thrust
+  let ww=portrait?W-109:min(390,W*.47,W-330)
+  rect(10,10,ww,76,'#0b2032eb',13)
+  label('風の開拓地',23,29,16,paper)
+  label('解放 '+s.flags.length+'/4',ww-3,29,13,mint,'right')
+  let msg=!s.race&&s.travel<.2?(host.touch?'左下のスティックで前進。近づくと自動採集':'W で前進 ・ A D で旋回 ・ 近づくと自動採集'):wildGoal(s)
+  label(msg,23,52,14,gold,'left',ww-25)
+  rect(23,70,ww-26,6,'#40596a')
+  if(s.hp>0)rect(23,70,(ww-26)*s.hp/m.maxHP,6,s.hp<30?red:mint)
+  btn('メニュー',W-94,10,84,42,()=>menu('pause'))
+  if(!portrait)inventory(ww+18,10,min(280,W-120-ww))
+  else inventory(10,91,min(W-110,288))
+  radar()
+  let q=wildTarget(s),bearing=Math.atan2(q.x-s.x,s.z-q.z)-s.a
+  let delta=Math.atan2(sin(bearing),cos(bearing))
+  let tx=12,ty=portrait?133:92
+  if(!tiny||!portrait||W>490){
+   if(tiny&&!portrait){tx=ww+18;ty=51}
+   if(s.race){rect(tx,ty,178,34,navy);label((delta>.1?'右 › ':delta<-.1?'‹ 左 ':'↑ ')+q.name+'  '+round(wd(s,q))+' m',tx+9,ty+17,14,gold)}
+   else btn((abs(delta)<.12?'↑':delta>0?'右 ›':'‹ 左')+'   '+q.name+'  '+round(wd(s,q))+' m   '+(s.cruise?'■ 停止':'▶ 案内走行'),tx,ty,min(235,W-112-tx),42,()=>s.cruise=!s.cruise,s.cruise,13)
+  }
+  let x=W-110,y=H-67
+  btn('組立  '+(host.touch?'＋':'B'),x,y,100,54,()=>menu('build'),true,16)
+  btn(s.auto?'自動射撃 ON':'自動射撃 OFF',x,y-48,100,42,()=>{s.auto=!s.auto},s.auto,12)
+  btn('攻撃',x-77,y-10,70,64,'fire',!!keys.fire,17)
+  if(m.area)btn(s.flight?'着陸':'離陸',x,y-96,100,42,()=>{s.flight=!s.flight},s.flight)
+  if(host.touch){
+   if(abs(orbit)>.12||abs(pitch-.225)>.04||abs(zoom-1)>.1)btn('視点リセット',W-110,H-211,100,42,()=>{pitch=.225;zoom=1;orbit=0},false,12)
+   let j=[...touches.values()].find(v=>v.type==='joy')
+   dotAt(78,H-81,60,'#0b263991')
+   dotAt(78+(j?.dx||0)*37,H-81+(j?.dy||0)*37,25,'#ffffffbb')
+   hit.push({t:'操縦',x:0,y:H-160,w:155,h:160,fn:'joy'})
+  }else if(!tiny){
+   rect(10,H-55,min(W-210,418),44,'#102433cf')
+   label('WASD 移動   /   Space 攻撃   /   M 地図   /   F 飛行',22,H-33,13,paper,'left',min(W-236,390))
+  }
+  if(ride){
+   let y=H-(host.touch?180:88)
+   rect(12,y-12,166,27,'#142a3ccc')
+   label(round(abs(s.v)*3.6)+' km/h   高度 '+round(s.y)+' m',22,y,13,paper)
+  }
+  if(s.dead)label('工房へ帰還中',W/2,H*.42,26,paper,'center')
+ }
+ function build(){
+  let m=wildStats(s),narrow=W<650,w=min(W-12,760),h=min(H-12,580)
+  let x=(W-w)/2,y=(H-h)/2
+  rect(x,y,w,h,'#0c1f30fa',18)
+  let pad=12,inner=w-24,X=x+pad,Y=y+pad
+  label('機体を組み立てる',X,Y+19,18,mint,'left',tiny?inner*.33:inner-100)
+  btn('戻る',x+w-87,Y,75,39,()=>menu(''))
+  if(tiny)inventory(X+inner*.34,Y,inner*.66-82)
+  else inventory(X,Y+45,inner)
+  let data=modulesWild[selected],old=s.slots[slot],cost=data[1],back=modulesWild[old]?.[1]||O
+  let available=cost.every((v,i)=>v<=s.bag[i]+back[i])
+  let full=narrow?inner*.38:inner*.39,space=inner-full-10,row=(h-(tiny?177:222))/5
+  let gy=Y+(tiny?47:92)
+  for(let i=0;i<15;i++){
+   let k=s.slots[i],cx=X+i%3*full/3,cy=gy+Math.floor(i/3)*row
+   let t=k>=0?['車輪','駆動','砲','翼','推進','装甲','磁石','修理'][k]:'＋'
+   btn(t,cx,cy,full/3-3,row-3,()=>slot=i,i===slot,13)
+   if(k>=0&&i!==slot)rect(cx+4,cy+3,full/3-11,3,mint)
+  }
+  let rx=X+full+10
+  for(let i=0;i<8;i++){
+   let cy=gy+Math.floor(i/2)*row
+   btn(modulesWild[i][0],rx+i%2*space/2,cy,space/2-4,row-4,()=>selected=i,selected===i,narrow?13:16)
+  }
+  label('木 '+cost[0]+'   鉄 '+cost[1]+'   晶 '+cost[2],rx,gy+row*4.5,14,available?mint:red,'left',space)
+  let summary=gy+row*5
+  label(data[0]+'   '+data[3],X,summary+13,14,paper,'left',inner)
+  m=wildStats({...s,slots:s.slots.map((v,i)=>i===slot?selected:v)})
+  let flight=m.area?'   離陸 '+round(m.takeoff*3.6)+' km/h':''
+  label('取付後  '+round(m.mass)+' kg   耐久 '+m.maxHP+'   推力 '+round(m.thrust+m.drive)+' N'+flight,X,summary+38,13,muted,'left',inner)
+  btn('外す',X,y+h-59,74,46,()=>{if(s.slots[slot]>=0)craft(-1)})
+  btn(available?(old>=0?'交換':'取付')+'  '+data[0]:'不足分を確認',X+80,y+h-59,inner-80,46,()=>craft(selected),available,16)
+ }
+ function overlay(){
+  c.fillStyle='#0616247a';c.fillRect(0,0,W,H)
+  if(page==='build'){build();return}
+  let w=min(W-24,430),h=min(H-16,486),x=(W-w)/2,y=(H-h)/2
+  rect(x,y,w,h,'#102535f9',16)
+  let X=x+16,b=w-32
+  if(page==='map'){
+   label('広域地図   /   塔を選ぶと道案内',X,y+26,16,mint,'left',b)
+   let size=min(h-114,b),cx=W/2,cy=y+44+size/2,k=size/(2*max(275,abs(s.x)+40,abs(s.z)+40))
+   rect(cx-size/2,cy-size/2,size,size,'#2d5352')
+   for(let i=-4;i<=4;i++){
+    rect(cx+i*size/10,cy-size/2,1,size,'#436769',0);rect(cx-size/2,cy+i*size/10,size,1,'#436769',0)
+   }
+   for(let [i,[a,z,n]] of [...towersWild,[0,0,'工房']].entries()){
+    let u=cx+a*k,v=cy+z*k
+    dotAt(u,v,7,i===4?paper:s.flags.includes(i)?mint:i===s.flags.length?gold:muted)
+    label(n,u,v+17,12,paper,'center')
+    hit.push({x:u-34,y:v-15,w:68,h:40,t:n,fn:()=>{s.cruise=false;s.mark={x:a,z,name:n};menu('')}})
+   }
+   dotAt(cx+s.x*k,cy+s.z*k,4,'#fc7756')
+   btn('目標に戻す',X,y+h-57,b*.56,44,()=>{s.cruise=false;s.mark=null;menu('')})
+   btn('閉じる',X+b*.59,y+h-57,b*.41,44,()=>menu(''),true)
+  }else if(page==='win'){
+   label(s.flags.length===4?'全域解放！':'塔を解放！',W/2,y+h*.25,30,gold,'center')
+   label('撃破 '+s.kills+'   走行 '+round(s.travel)+' m   飛行 '+round(s.air)+' 秒',W/2,y+h*.44,15,paper,'center',b)
+   label('全資源 +5   耐久を全回復',W/2,y+h*.56,16,mint,'center')
+   btn(s.flags.length===4?'自由探索を続ける':'次の塔へ',X,y+h*.72,b,52,()=>menu(''),true)
+  }else{
+   let r=(h-103)/8
+   label('FORGE    /    風の開拓地',X,y+25,20,mint,'left',b)
+   label('撃破 '+s.kills+'   採集 '+s.found+'   解放 '+s.flags.length+'/4',X,y+55,14,paper)
+   label(saveFail?'端末保存不可':'自動保存  /  この端末',X,y+78,12,saveFail?red:muted)
+   let list=[['冒険に戻る',()=>menu('')],['地図と目的地',()=>menu('map')],['操作と作り方',()=>menu('help')],[s.race?'空の輪をやめる':'空の輪レース'+(s.record?'   '+s.record.toFixed(1)+' 秒':''),()=>{
+    if(s.race){s.race=null;menu('');return}
+    let m=wildStats(s)
+    menu('')
+    if(!m.area||!m.thrust){event('主翼対と推進器を取り付けよう');return}
+    Object.assign(s,{x:0,z:3,a:0,y:0,v:0,vy:0,cruise:false,flight:true,mark:null,shots:[],race:{index:0,start:s.t}})
+    orbit=0;pitch=.225;zoom=1;save();event('前進し続けて離陸。金の輪を順に通過！')
+   }],['工房へ帰還',()=>{s.race=null;s.x=0;s.z=3;s.v=s.y=s.a=s.vy=0;s.cruise=false;s.flight=false;s.mark=null;s.shots=[];menu('')}],['精密工作モード ↗',()=>{save();host.bench()}],[hush?'効果音をオン':'効果音をオフ',()=>hush=!hush],['冒険を最初から',()=>menu('confirm')]]
+   if(page==='help'){
+    let lines=['前進して木・岩・青い結晶の近くで自動採集。','組立で左の枠と右の部品を選び、取付を押す。','車輪＋モーターで発進。外すと材料は全て戻る。','自動射撃と案内走行で塔へ。手動操作で解除。','翼＋推進器で加速し、離陸。着陸で降下。','地図の金色へ。警備機を倒し塔の足元へ進む。']
+    lines.forEach((t,i)=>label(t,X,y+94+r*(i+.5),14,paper,'left',b))
+    list=[['閉じる',()=>menu('')]]
+   }
+   if(page==='confirm')list=[['キャンセル',()=>menu('pause')],['進行を消して開始',()=>{s=wildScene();menu('')}]]
+   list.forEach(([t,fn],i)=>btn(t,X,y+94+(8-list.length+i)*r,b,r-4,fn,!i))
+  }
+ }
+ function frame(dt){
+  time+=dt;hit=[]
+  if(!page){
+   if(time>quiet&&!touches.size)orbit*=exp(-dt*4)
+   if(keys.w||keys.up||keys.s||keys.down)orbit*=exp(-dt*6)
+   let n=max(1,Math.ceil(dt*60))
+   for(let i=0;i<n&&!page;i++)wildStep(s,{...keys,up:keys.w||keys.up,down:keys.s||keys.down,left:keys.a||keys.left,right:keys.d||keys.right},dt/n,event)
+   if(time-autoSave>4){save();autoSave=time}
+  }
+  if(!page)renderLand(dt)
+  else c.drawImage(land,0,0,W,H)
+  if(!page)hud();else overlay()
+  messages=messages.filter(e=>time<e.end)
+  if(messages.length&&(!page||page==='build')){
+   let msg=page?messages[messages.length-1].msg:messages.map(x=>x.msg).join('   '),w=min(W-20,420),y=page?(H-min(H-12,580))/2+31:tiny?H-28:H*.72
+   if(page){w=min(W-124,420)}else if(tiny){w=W-348;if(w<120)return}
+   let center=page?W/2-44:tiny?W/2-14:W/2
+   rect(center-w/2,y-18,w,36,'#0b2034e8')
+   label(msg,center,y,14,mint,'center',w-20)
+  }
+ }
+ function down(id,x,y){
+  let b=hit.slice().reverse().find(q=>x>=q.x&&x<q.x+q.w&&y>=q.y&&y<q.y+q.h)
+  if(s.dead&&!page)return
+  if(b&&typeof b.fn==='function'){messages=[];b.fn();return}
+  if(page)return
+  let type=b?.fn||'look'
+  touches.set(id,{type,x,y})
+  if(type==='fire')keys.fire=1
+  if(type==='joy')move(id,x,y)
+ }
+ function move(id,x,y){
+  let p=touches.get(id);if(!p)return
+  if(p.type==='joy'){
+   let dx=clip((x-78)/42,-1,1),dy=clip((y-H+81)/42,-1,1)
+   p.dx=dx;p.dy=dy;keys.left=max(0,-dx-.08)*1.09;keys.right=max(0,dx-.08)*1.09
+   keys.up=max(0,-dy);keys.down=max(0,dy)
+  }else if(p.type==='look'){
+   let q=[...touches.values()].find(v=>v!==p&&v.type==='look')
+   if(q)zoom=clip(zoom*hypot(p.x-q.x,p.y-q.y)/max(1,hypot(x-q.x,y-q.y)),.6,2.1)
+   else{orbit-=(x-p.x)*.008;pitch=clip(pitch+(y-p.y)*.005,.06,1.16)}
+   quiet=time+2
+  }
+  p.x=x;p.y=y
+ }
+ function up(id){
+  let p=touches.get(id)
+  if(p?.type==='joy')keys.left=keys.right=keys.up=keys.down=0
+  if(p?.type==='fire')keys.fire=0
+  touches.delete(id)
+ }
+ function press(k,on){
+  k=k.toLowerCase().replace('arrow','')
+  if(k===' ')k='fire'
+  keys[k]=on?1:0
+  if(!on)return
+  if(k==='escape')menu(page?'':'pause')
+  if(k==='b')menu(page==='build'?'':'build')
+  if(k==='m')menu(page==='map'?'':'map')
+  if(!page&&k==='r'){pitch=.225;zoom=1;orbit=0}
+  if(!page&&k==='f'&&wildStats(s).area)s.flight=!s.flight
+ }
+ resize(canvas.width,canvas.height)
+ return {resize,frame,down,move,up,press,save,reset,world:()=>s,buttons:()=>hit,wheel:d=>zoom=clip(zoom*exp(d*.001),.6,2.1)}
+}
+function launchAdventure(canvas){
+ let audio
+ const unlock=()=>{
+  try{audio??=new AudioContext();if(audio.state==='suspended')audio.resume()}catch{}
+ }
+ function sound(kind){
+  if(!audio||audio.state!=='running')return
+  let t=audio.currentTime,node=audio.createOscillator(),gain=audio.createGain()
+  let [a,b,d]=({loot:[540,970,.12],hit:[146,42,.22],kill:[210,35,.32],win:[350,1260,.56],fire:[420,74,.11]})[kind]
+  node.type=kind==='hit'||kind==='kill'?'triangle':'sine'
+  node.frequency.setValueAtTime(a,t);node.frequency.exponentialRampToValueAtTime(b,t+d)
+  gain.gain.setValueAtTime(.055,t);gain.gain.exponentialRampToValueAtTime(.0001,t+d)
+  node.connect(gain);gain.connect(audio.destination);node.start(t);node.stop(t+d)
+ }
+ const host={touch:navigator.maxTouchPoints>0||innerWidth<850||location.search.includes('touch=1'),sound,dpr:devicePixelRatio,
+  canvas(w,h){let c=document.createElement('canvas');c.width=w;c.height=h;return c},
+  load:k=>localStorage.getItem(k),save:(k,v)=>localStorage.setItem(k,v),bench:()=>location.search='bench=1'}
+ let app=adventure(canvas,host),last=performance.now()
+ canvas.style.touchAction='none'
+ let fit=()=>app.resize(innerWidth,innerHeight)
+ fit();window.onresize=fit
+ canvas.onpointerdown=e=>{unlock();canvas.setPointerCapture(e.pointerId);app.down(e.pointerId,e.clientX,e.clientY)}
+ canvas.onpointermove=e=>app.move(e.pointerId,e.clientX,e.clientY)
+ canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>app.up(e.pointerId)
+ canvas.onwheel=e=>app.wheel(e.deltaY);canvas.oncontextmenu=e=>e.preventDefault()
+ window.onkeydown=e=>{if(!e.repeat){unlock();app.press(e.key,true)}}
+ window.onkeyup=e=>app.press(e.key,false)
+ window.onblur=()=>{app.reset();app.save()}
+ window.onpagehide=app.save
+ function update(t){app.frame(min(.1,max(0,(t-last)/1000)));last=t;requestAnimationFrame(update)}
+ requestAnimationFrame(update)
+}
+
 const toolsJP=['材料','加工','熱処理','接合','回路','コード','試験','設計']
 const ops=['切断','穴あけ','曲げ','切削','研削','鍛造','鋳造','ねじ切り','3Dプリント']
 const joins=['アーク','MIG','TIG','はんだ','ろう付け','接着','ボルト','リベット','嵌め合い','ばね','軸受','関節','歯車']
@@ -2031,6 +2785,7 @@ function game(canvas,host){
     row('接合した一式を部品登録',()=>{host.save('p'+obj.slot,JSON.stringify(moduleOf(w,selected)));info('部品を登録しました')})
     row('登録した部品を追加',()=>act(()=>{let a=JSON.parse(host.load('p'+obj.slot));choose(appendModule(w,a,[0,0,100]))}))
     pair('複製','撤去',duplicate,removePart)
+    if(host.goWild)row('冒険に戻る',host.goWild)
     row('新しい作業台',()=>act(()=>{w=scene();selected=el=0;rolling=playing=false;focus()}))
     title('操作')
     text('右ドラッグ  視点   /   ホイール  拡大')
@@ -2403,7 +3158,10 @@ function game(canvas,host){
  }
  return {controls,resize,pan,render,down,move,up:()=>drag=null,press,wheel:d=>D=clip(D*exp(d*.001),70,4000),world:()=>w,buttons:()=>hit}
 }
-if(typeof document!=='undefined'){
+if(typeof document!=='undefined'&&!new URLSearchParams(location.search).has('bench')){
+ document.title='FORGE | 風の開拓地'
+ launchAdventure(document.getElementById('screen'))
+}else if(typeof document!=='undefined'){
  const canvas=document.getElementById('screen')
  function createCanvas(w,h){let c=document.createElement('canvas');c.width=w;c.height=h;return c}
  function editor(text,accept){
@@ -2426,7 +3184,7 @@ if(typeof document!=='undefined'){
  canvas.before(surface)
  surface.style.cssText='position:fixed;inset:0;pointer-events:none'
  canvas.style.cssText='position:relative'
- const host={touch,surface,record:report=>{
+ const host={touch,surface,goWild:()=>{location.search=''},record:report=>{
   const link=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(report)],{type:'application/json'}))
   link.href=url;link.download='Forge-timing.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
  },canvas:createCanvas,edit:editor,ask:(t,v,f)=>{let a=prompt(t,v);if(a!==null)f(a)},save:(k,s)=>localStorage.setItem('forge1:'+k,s),load:k=>{let s=localStorage.getItem('forge1:'+k);if(!s)throw Error('このスロットには保存がありません');return s}}

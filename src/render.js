@@ -5,8 +5,10 @@ function tint(c,f=1,h=0){
 }
 function raster(W,H,pixels=new Uint32Array(W*H)){
  let zbuf=new Float32Array(W*H),ids=new Int32Array(W*H)
+ let nearPlane=3,haze=false
  let eye,u,v,f,lens,cx=W/2,cy=H/2,id=0
- function look(at,target,fov=48){
+ function look(at,target,fov=48,near=3){
+  nearPlane=near;haze=near<1
   eye=at;f=unit(sub(target,eye));u=unit(cross(f,Y));v=cross(f,u)
   lens=H/(2*Math.tan(fov*rad/2))
   zbuf.fill(0);pixels.fill(tint(ink));ids.fill(0)
@@ -81,12 +83,16 @@ function raster(W,H,pixels=new Uint32Array(W*H)){
    hot=65*max(0,dot(n,refl))**12
   }
   let col=tint(color,L,hot)
+  if(haze){
+   let fog=clip((dot(sub(a,eye),f)-23)/105,0,.94)
+   col=pack((col&255)*(1-fog)+192*fog,((col>>8)&255)*(1-fog)+221*fog,((col>>16)&255)*(1-fog)+218*fog)
+  }
   let clipped=false
-  for(let q of F)if((q[0]-eye[0])*f[0]+(q[1]-eye[1])*f[1]+(q[2]-eye[2])*f[2]<3){clipped=true;break}
+  for(let q of F)if((q[0]-eye[0])*f[0]+(q[1]-eye[1])*f[1]+(q[2]-eye[2])*f[2]<nearPlane){clipped=true;break}
   if(clipped){
-   let next=[],prev=F.at(-1),pd=dot(sub(prev,eye),f)-3
+   let next=[],prev=F.at(-1),pd=dot(sub(prev,eye),f)-nearPlane
    for(let q of F){
-    let d=dot(sub(q,eye),f)-3
+    let d=dot(sub(q,eye),f)-nearPlane
     if((d>=0)!==(pd>=0))next.push(add(prev,mul(sub(q,prev),pd/(pd-d))))
     if(d>=0)next.push(q)
     prev=q;pd=d

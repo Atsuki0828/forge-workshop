@@ -282,6 +282,7 @@ function game(canvas,host){
     row('接合した一式を部品登録',()=>{host.save('p'+obj.slot,JSON.stringify(moduleOf(w,selected)));info('部品を登録しました')})
     row('登録した部品を追加',()=>act(()=>{let a=JSON.parse(host.load('p'+obj.slot));choose(appendModule(w,a,[0,0,100]))}))
     pair('複製','撤去',duplicate,removePart)
+    if(host.goWild)row('冒険に戻る',host.goWild)
     row('新しい作業台',()=>act(()=>{w=scene();selected=el=0;rolling=playing=false;focus()}))
     title('操作')
     text('右ドラッグ  視点   /   ホイール  拡大')
@@ -654,7 +655,10 @@ function game(canvas,host){
  }
  return {controls,resize,pan,render,down,move,up:()=>drag=null,press,wheel:d=>D=clip(D*exp(d*.001),70,4000),world:()=>w,buttons:()=>hit}
 }
-if(typeof document!=='undefined'){
+if(typeof document!=='undefined'&&!new URLSearchParams(location.search).has('bench')){
+ document.title='FORGE | 風の開拓地'
+ launchAdventure(document.getElementById('screen'))
+}else if(typeof document!=='undefined'){
  const canvas=document.getElementById('screen')
  function createCanvas(w,h){let c=document.createElement('canvas');c.width=w;c.height=h;return c}
  function editor(text,accept){
@@ -677,7 +681,7 @@ if(typeof document!=='undefined'){
  canvas.before(surface)
  surface.style.cssText='position:fixed;inset:0;pointer-events:none'
  canvas.style.cssText='position:relative'
- const host={touch,surface,record:report=>{
+ const host={touch,surface,goWild:()=>{location.search=''},record:report=>{
   const link=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(report)],{type:'application/json'}))
   link.href=url;link.download='Forge-timing.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
  },canvas:createCanvas,edit:editor,ask:(t,v,f)=>{let a=prompt(t,v);if(a!==null)f(a)},save:(k,s)=>localStorage.setItem('forge1:'+k,s),load:k=>{let s=localStorage.getItem('forge1:'+k);if(!s)throw Error('このスロットには保存がありません');return s}}
