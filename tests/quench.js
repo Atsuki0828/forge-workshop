@@ -1,0 +1,15 @@
+let m=materials[1],thin=stock(1,240,8,30),thick=stock(1,240,48,50)
+heat(thin,900);heat(thick,900)
+let oil=structuredClone(thin)
+quench(thin);quench(oil,'oil');quench(thick)
+assert.ok(thin.cooling[0]>oil.cooling[0]&&thin.cooling[0]>thick.cooling[0])
+assert.ok(thin.hard[0]>thick.hard[0]&&thin.hard[0]>oil.hard[0])
+// Compare the low-Biot limit to the lumped-capacitance analytical result.
+let h=2*m.k/.0254,dx=.0001
+let referenceRate=300*h/(m.rho*m.cp*dx*Math.log(780/480))
+let error=abs(quenchRate(2*dx*1000,'water')/referenceRate-1)
+assert.ok(error<.01)
+assert.equal(temperedHB(350),429)
+for(let t of [200,300,400,500])assert.ok(temperedHB(t-1)>temperedHB(t+1))
+temper(thin,450);let previous=thin.hard[0];temper(thin,200);assert.equal(thin.hard[0],previous)
+console.log('Quench °C/s water / oil / thick water',thin.cooling[0],oil.cooling[0],thick.cooling[0],'low Bi error %',error*100)

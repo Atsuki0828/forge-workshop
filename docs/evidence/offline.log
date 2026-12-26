@@ -1,0 +1,38 @@
+UART I2C SPI ADC GPIO verified
+AVR CP and conditional branches passed
+C LED mA 13.026486985651175
+RC V 3.1468740059868043 3.1560100444513517 error % 0.28948065233853626
+D torque & servo 0.017320722035948505 51.17647058823529
+E {
+  x: 1.6958442257029809,
+  z: 0.893287838450731,
+  v: 0.9949393077542885,
+  a: 0.1018557130655847,
+  travel: 0.5088240584843726,
+  steering: 0.352941176470587
+} 7 0.113728
+H state roundtrip and replay 124246
+H in-flight camera frame restored
+No axles, unmatched radio and doubled bandwidth checks passed
+A limits N 886.9293459026001 1458.4116475635797
+thread skin vs solid and hot expansion passed
+variable section, strength and mass after fracture OK
+3D surface point reconstructed [ 6.366707965199119, 10.000001463706724, 17.190388862792332 ]
+saved subassembly remapping passed
+spring, gears, hinge, bearing failure, casting volume, thread OK
+beam (mm) 2.631418328536184 2.6315789473684212 0.006103515625011102 %
+pendulum (s) 2.0080000000000013 2.0064092925890407 0.07928130201730887 %
+heat amplitude 22.908037754326003 23.014702653080004 0.46346416185275574 %
+bore volume 631.9319884194992 628.3185307179587 0.5750996548536724 %
+forge V 72000 72000 0 %
+B HB 451.1525129982669
+bend V 118797.49289426654 118800 0.0021103583614956456 %
+weld {
+  type: 'MIG',
+  limit: 17560.305137790172,
+  length: 35,
+  width: 3.620873892269687,
+  depth: 1.8104369461348435,
+  Jmm: 48
+}
+slice / cut-weld-motor-AVR 1.2037952 0.26721209546519686

@@ -1,0 +1,80 @@
+voxel 2 153088 5.113261999999992
+voxel 1 152960 8.66470099999998
+voxel 0.5 152968 16.39164599999998
+analytic 152971.68146928205
+RC 0.6302887876708809 pendulum -0.10001131126660188
+RC 0.6319366957112516 pendulum -0.0999952320931272
+LDI r16,165 OK
+UART I2C SPI ADC GPIO verified
+AVR CP and conditional branches passed
+C LED mA 13.026486985651175
+RC V 3.1468740059868043 3.1560100444513517 error % 0.28948065233853626
+D torque & servo 0.017320722035948505 51.17647058823529
+E {
+  x: 1.6958442257029809,
+  z: 0.893287838450731,
+  v: 0.9949393077542885,
+  a: 0.1018557130655847,
+  travel: 0.5088240584843726,
+  steering: 0.352941176470587
+} 7 0.113728
+H state roundtrip and replay 124289
+H in-flight camera frame restored
+No axles, unmatched radio and doubled bandwidth checks passed
+NPN active, saturation, cutoff, emitter feedback and convergence. Error A 8.016349981390669e-9 AVR variable lifetime OK
+A limits N 886.9293459026001 1458.4116475635797
+thread skin vs solid and hot expansion passed
+variable section, strength and mass after fracture OK
+3D surface point reconstructed [ 6.366707965199119, 10.000001463706724, 17.190388862792332 ]
+saved subassembly remapping passed
+latent plateau, heat conservation, sound vs broken weld OK. Q/J 181.81457693033136
+spring, gears, hinge, bearing failure, casting volume, thread OK
+beam (mm) 2.631418328536184 2.6315789473684212 0.006103515625011102 %
+pendulum (s) 2.0080000000000013 2.0064092925890407 0.07928130201730887 %
+heat amplitude 22.908037754326003 23.014702653080004 0.46346416185275574 %
+bore volume 631.9319884194992 628.3185307179587 0.5750996548536724 %
+forge V 72000 72000 0 %
+B HB 429
+bend V 118797.49289426654 118800 0.0021103583614956456 %
+weld {
+  type: 'MIG',
+  limit: 17560.305137790172,
+  length: 35,
+  width: 3.620873892269687,
+  depth: 1.8104369461348435,
+  Jmm: 48
+}
+Quench °C/s water / oil / thick water 143.42467746009012 46.16966688442478 15.725703118273355 low Bi error % 0.2619169055543824
+Weld actual contact length, gap, cavity avoidance and skew false positive OK 30
+slice / cut-weld-motor-AVR 1.2037952 0.26721209546519686
+geometry snapshot isolation and reusable depth target OK
+Print union, unsupported layer, thread angle + empty hole, local forging. Oblique thread volume error % 0.001940095712482659
+UI OK
+A GUI frame joints and overload passed
+B GUI heat treatment passed
+C GUI switch, wire change, LED burnout passed
+D GUI custom code, PWM and servo passed
+GUI ruler, linked module and Undo passed
+GUI overlapping ABS paths and inclined thread passed
+Layered 3D rendering, camera, pins, undo and cache invalidation OK
+Guided task A 同じ荷重で破断と保持を確認できました。
+Guided task B 先端と母材の硬さを比較できました。
+Guided task C 開閉、点灯、過電流による焼損を確認しました。
+Guided task D サーボ角とモーター回転数を確認できました。
+Guided task E 受信映像で1 m以上の走行を確認しました。
+All five guided replays passed. No human observation is implied.
+Single canvas
+idle 237.9 fps, p95 ms 10.28
+powered 62.7 fps, p95 ms 30.94
+FPV 52.4 fps, p95 ms 29.51
+FPV receiver 328.8 fps, p95 ms 9.32
+thread 176.1 fps, p95 ms 17.25
+thread operation + first paint ms 67.2 72.4 67.6 44.3 35.8 58.6 62.7 29.5 39.6 19.3
+Layered canvases (excludes browser compositing)
+idle 380.9 fps, p95 ms 9.27
+powered 120.2 fps, p95 ms 18.06
+FPV 66.4 fps, p95 ms 22.48
+FPV receiver 397.5 fps, p95 ms 5.48
+thread 280.5 fps, p95 ms 7.65
+thread operation + first paint ms 72.1 113.0 30.7 28.3 31.1 141.1 30.8 26.3 48.3 29.1
+Build and automated checks passed. Hardware and novice trials require separate evidence.
