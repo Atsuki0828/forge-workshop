@@ -7358,6 +7358,10 @@ function soundKit(){
   if(kind==='thump'){tone(sfx,'sine',110,44,t,.17,.42);hiss(sfx,t,.12,.16,'lowpass',600,140)}
   if(kind==='swing')hiss(sfx,t,.2,.1,'bandpass',500,1500)
   if(kind==='rustle')hiss(sfx,t,.28,.2,'highpass',2600,4600)
+  if(kind==='chirp'){let f=2300+Math.random()*1700,n=2+Math.floor(Math.random()*4);for(let i=0;i<n;i++)tone(sfx,'sine',f*(1+Math.random()*.12),f*(1.12+Math.random()*.2),t+i*(.09+Math.random()*.03),.06,.022)}
+  if(kind==='cricket')for(let i=0;i<5;i++)tone(sfx,'sine',4300,4200,t+i*.045,.025,.012)
+  if(kind==='splash'){hiss(sfx,t,.4,.32,'bandpass',900,2600);hiss(sfx,t+.08,.35,.16,'highpass',2500,4200)}
+  if(kind==='creak'){tone(sfx,'sawtooth',95,62,t,.55,.09);tone(sfx,'sawtooth',140,88,t+.18,.5,.06);hiss(sfx,t+.3,.9,.2,'highpass',1800,3600)}
   if(kind==='ignite')hiss(sfx,t,.7,.3,'lowpass',500,1800)
   if(kind==='blast'){hiss(sfx,t,1.1,.8,'lowpass',2600,60);tone(sfx,'sine',95,26,t,.8,.8)}
   if(kind==='fizz')hiss(sfx,t,.6,.16,'highpass',3500,6500)
@@ -8290,28 +8294,72 @@ function joinBodies(target,i,held,P,Q,point){
 }
 
 // ---- swinging: energy, speed and edge all come from the shape, the weight and where it is held
-function toolStats(b,grip){
- let m=b.mass,u=mul(grip,-1),L=norm(u)
- u=L>.07?unit(u):longAxis(b.pieces[0].f).axis
- if(L<=.07)L=0
+// Finds how a person would take hold of a thing: {grip,u,handle}. u points from the hand to the working end.
+// touch is where it was touched, way changes the hold: 0 end of the handle, 1 further up, 2 the other way round.
+function takeHold(b,touch=O,way=0){
+ let best=-1,score=0
+ b.pieces.forEach((q,i)=>{
+  if(isDev(q.m)||isSlime(q.m)||q.m===LEAF)return
+  let ax=longAxis(q.f);if(!ax.long)return
+  // A handle is long, thin enough for a hand, and rather wood than stone.
+  // A flat edge would cut the fingers, so blades are poor handles.
+  let p=perp(ax.axis),w=[0,1,2,3].map(k=>{let d=qRot(qAxis(ax.axis,k*PI/4),p),e=spanOf(q.f,d);return e[1]-e[0]}),wide=max(...w),thin=min(...w)
+  let v=min(ax.size,1.2)*(q.m===0?1.6:q.m===4?1:.7)*clip(1.6-sqrt(q.V/ax.size)/.09,.05,1)*(wide>thin*2.3?.12:1)*(thin<.014?.4:1)
+  if(ax.size>.14&&wide<.15&&v>score){score=v;best=i}
+ })
+ if(best<0){
+  // No handle: the palm goes round the middle, a little towards the touched side.
+  let ax=longAxis(b.pieces[0].f),u=b.pieces.length>1&&norm(touch)>.05?unit(mul(touch,-1)):ax.axis
+  return {grip:mul(u,-.02),u,handle:-1}
+ }
+ let q=b.pieces[best],{axis:a}=longAxis(q.f),e=spanOf(q.f,a),c0=q.c,mid=(e[0]+e[1])/2,half=(e[1]-e[0])/2,m=0,h=0
+ b.pieces.forEach((x,i)=>{if(i!==best){m+=x.mass;h+=(dot(x.c,a)-mid)*x.mass}})
+ // The head tells which end is up; a bare stick or blade is held where it was touched.
+ let head=m?h/m:0,sign=m>q.mass*.04&&abs(head)>half*.16?Math.sign(head):dot(touch,a)-mid>0?-1:1
+ if(way===2)sign=-sign
+ let at=mid-sign*(way===1?half*.12:max(0,half-min(.13,half*.3))),u=mul(a,sign)
+ return {grip:add(c0,mul(a,at-dot(c0,a))),u,handle:best}
+}
+function toolStats(b,grip,u,handle=-1){
+ let m=b.mass
+ u=u||(norm(grip)>.07?unit(mul(grip,-1)):longAxis(b.pieces[0].f).axis)
+ let L=max(0,-dot(grip,u));if(L<=.07)L=0
  let reach=0,I=.35
  for(let q of b.pieces){
   reach=max(reach,spanOf(q.f,u)[1]-dot(grip,u))
   let r=sub(q.c,grip),s=spanOf(q.f,u);I+=q.mass*(dot(r,r)+(s[1]-s[0])**2/12)
  }
  let energy=26+60*min(1,L/.7),w=min(13,sqrt(2*energy/I)),E=.5*I*w*w,ref=perp(u),side=cross(u,ref),best=null
- for(let k=0;k<12;k++){
-  let a=k*PI/6,f=add(mul(ref,cos(a)),mul(side,sin(a))),top=-Infinity,hit=-1
-  b.pieces.forEach((q,i)=>{
-   if(spanOf(q.f,u)[1]-dot(grip,u)<reach*.6)return
-   let e=spanOf(q.f,f)[1]
-   if(e>top){top=e;hit=i}
-  })
+ // Pieces beyond the handle are the head. The blow leads with the head, on the side it sticks out.
+ let outer=b.pieces.map((q,i)=>i).filter(i=>spanOf(b.pieces[i].f,u)[1]-dot(grip,u)>=reach*.55),heads=outer.filter(i=>i!==handle),lead=heads.length?heads:outer,off=O,om=0
+ for(let i of heads){let q=b.pieces[i],d=sub(q.c,grip);off=add(off,mul(sub(d,mul(u,dot(d,u))),q.mass));om+=q.mass}
+ off=om?mul(off,1/om):O;let far=norm(off)
+ for(let k=0;k<24;k++){
+  let a=k*PI/12,f=add(mul(ref,cos(a)),mul(side,sin(a))),top=-Infinity,hit=-1
+  for(let i of lead){let e=spanOf(b.pieces[i].f,f)[1];if(e>top){top=e;hit=i}}
+  if(handle>=0&&heads.length&&spanOf(b.pieces[handle].f,f)[1]>top+.01)continue
   let ring=crossRing(b.pieces[hit].f,f,top-.012),area=ring?polyArea(ring):.0001,mat=matterList[b.pieces[hit].m]
-  let sharp=clip((.0016/area)**.45,.45,3.6),power=E*sharp*(.25+mat.hard)
-  if(!best||power>best.power)best={power,sharp,area,piece:hit,dir:f}
+  let sharp=clip((.0016/area)**.45,.45,3.6),power=E*sharp*(.25+mat.hard),fit=power*(far>.025?.35+.65*clip(dot(f,off)/far,0,1):1)
+  if(!best||fit>best.fit+1e-9)best={fit,power,sharp,area,piece:hit,dir:f}
  }
- return {...best,u,E,w,time:.26+2.1/w,reach,I,lever:L,hard:matterList[b.pieces[best.piece].m].hard}
+ if(!best)best={power:E*.45*.6,sharp:.45,area:.01,piece:lead[0],dir:far>.01?unit(off):ref}
+ // A pointed end is driven straight ahead like a spear.
+ if(heads.length||handle>=0){
+  let hit=lead.reduce((a,i)=>spanOf(b.pieces[i].f,u)[1]>spanOf(b.pieces[a].f,u)[1]?i:a,lead[0]),top=spanOf(b.pieces[hit].f,u)[1],ring=crossRing(b.pieces[hit].f,u,top-.012),area=ring?polyArea(ring):.0001,sharp=clip((.0016/area)**.45,.45,2.3),power=E*.8*sharp*(.25+matterList[b.pieces[hit].m].hard)
+  let e=spanOf(b.pieces[hit].f,u),body=crossRing(b.pieces[hit].f,u,(e[0]+e[1])/2),point=body&&area<polyArea(body)*.45
+  if(point&&reach>.6&&power>best.power*1.25)best={...best,power,sharp,area,piece:hit,thrust:true}
+ }
+ return {...best,u,E,w,time:.26+2.1/w,reach,I,lever:L,handle,hard:matterList[b.pieces[best.piece].m].hard}
+}
+// An everyday name for a made tool, from its shape alone.
+function toolName(b,s){
+ if(b.pieces.length<2||b.pieces.length>9||!s||s.handle<0||b.mass>26||b.pieces.some(q=>isDev(q.m)||q.r))return ''
+ let q=b.pieces[s.piece];if(s.piece===s.handle)return ''
+ let ax=longAxis(q.f),along=abs(dot(ax.axis,s.u)),mat={1:'石',2:'赤鉄鉱の',3:'黄鉄鉱の',4:'鉄',11:'ガラスの',10:'レンガの',0:'木'}[q.m];if(!mat)return ''
+ if(s.thrust)return mat+(s.reach>.95?'槍':'短剣')
+ if(ax.long&&along>.8)return mat+(s.reach>1.4?'長剣':'剣')
+ if(s.sharp>.95)return mat+(ax.long&&along<.5&&s.sharp>2?'つるはし':'斧')
+ return mat+(mat.endsWith('の')||mat.length===1?'':'の')+'ハンマー'
 }
 // How much of a blow reaches a target: soft tools do little to hard things.
 const bite=(tool,target)=>clip(tool.hard/matterList[target].hard*1.15,.12,1)
@@ -8438,7 +8486,16 @@ function terra(seed=1){
   return list
  }
  // ---- places worth finding
- const known={'1,-2':'wreck','3,-3':'ruin','-4,-3':'factory','2,5':'sky','0,0':'space'}
+ // The first places are always near home and on dry land: a flooded one moves along its circle.
+ const known={'0,0':'space'}
+ for(let [cx,cz,kind] of [[1,-2,'wreck'],[3,-3,'ruin'],[-4,-3,'factory'],[2,5,'sky']]){
+  let r=hypot(cx+.5,cz+.5),a0=Math.atan2(cz+.5,cx+.5)
+  for(let n=0;n<48;n++){
+   let a=a0+(n&1?1:-1)*Math.ceil(n/2)*.26,q=r+(n>24?1.6:0),x=n?Math.floor(cos(a)*q):cx,z=n?Math.floor(sin(a)*q):cz,h=height((x+.5)*CHUNK,(z+.5)*CHUNK)
+   if(known[x+','+z]||h<.9&&n<47)continue
+   known[x+','+z]=kind;break
+  }
+ }
  const siteNames={wreck:'廃材置き場',ruin:'古代遺跡',factory:'ドローン工場',sky:'空中遺跡',space:'宇宙遺跡'}
  function landmark(cx,cz){
   let kind=known[cx+','+cz],r=k=>wildRandom(cx*31+k,cz*29-k,401+s0*101)
@@ -8448,6 +8505,7 @@ function terra(seed=1){
   }
   let x=(cx+.5)*CHUNK,z=(cz+.5)*CHUNK
   if(kind==='space'){x=60;z=0}
+  if(kind!=='sky'&&kind!=='space'&&!known[cx+','+cz]&&height(x,z)<.6)return null
   let h=max(height(x,z),.4)
   // Machines keep watch at every factory and at some of the ruins; the first ruin near home is one of them.
   let guard=kind==='factory'?'drone':kind==='ruin'&&(known[cx+','+cz]||r(5)<.55)?'robot':null
@@ -8477,7 +8535,7 @@ function terra(seed=1){
   if(o.kind==='wreck'){for(let i=0;i<5;i++)add_(.5+r(i)*.9,.25+r(i+9)*.3,.4+r(i+5)*.5,cos(i*1.3)*2.6,.1,sin(i*1.3)*2.6,r(i+20)*3,i%2?0:4)}
   if(o.kind==='ruin'||o.kind==='factory'){
    let f=o.kind==='factory',m=f?10:1
-   add_(9,.6,9,0,-.15,0)
+   add_(9,3.6,9,0,-1.65,0)
    for(let i=0;i<4;i++){let x=i&1?3.7:-3.7,z=i&2?3.7:-3.7,h=f?3.4:1.6+r(i)*2.6;add_(.9,h,.9,x,.1+h/2,z,0,m)}
    if(f){add_(8.4,.6,8.4,0,3.8,0,0,m);add_(2.4,2.2,2.4,0,1.2,-1,0,4);add_(.8,3,.8,2.4,5.4,2.4,0,m)}
    else{add_(8.2,.6,.9,0,2.2+r(9)*.6,-3.7);add_(.9,1.1,4,-3.7,.6,0)}
@@ -8849,7 +8907,7 @@ function machines(S){
    if(q.mo===7){J=-clip(w*.25,-14,14)*dt;q.out=abs(J/dt*w)*.85}
    else{let lv=level(b,q,right,ax);q.lv=lv;
     // Wheels: keep the slip small so the tyres hold.
-    if(mine&&abs(dot(ax,right))>.5){let v=A.rb.linvel(),r=j.r||(j.r=max(.1,...B.list.flatMap(i=>b.pieces[i].f.flatMap(f=>f.p.map(p=>{let d=sub(p,j.p);return norm(sub(d,mul(j.axis,dot(d,j.axis))))})))));top=min(top,hypot(v.x,v.z)/r+9)}if(lv){J=clip((top*lv-w)*j.I*.5,-limit*abs(lv)*dt,limit*abs(lv)*dt);if(q.m===ENGINE&&q.T&&!rules.creative)q.T-=min(q.T-S.warmth(),abs(J/dt*w)*dt*.0035)}else if(mine)J=clip(-w*j.I*.25,-60*dt,60*dt)}
+    if(mine&&abs(dot(ax,right))>.5){let v=A.rb.linvel(),r=j.r||(j.r=max(.1,...B.list.flatMap(i=>b.pieces[i].f.flatMap(f=>f.p.map(p=>{let d=sub(p,j.p);return norm(sub(d,mul(j.axis,dot(d,j.axis))))})))));top=min(top,hypot(v.x,v.z)/r+13)}if(lv){J=clip((top*lv-w)*j.I*.5,-limit*abs(lv)*dt,limit*abs(lv)*dt);if(q.m===ENGINE&&q.T&&!rules.creative)q.T-=min(q.T-S.warmth(),abs(J/dt*w)*dt*.0035)}else if(mine)J=clip(-w*j.I*.25,-60*dt,60*dt)}
    // Turning through thin mounts must not shake light parts to pieces.
    if(J){B.rb.applyTorqueImpulse(vec(mul(ax,J)),true);if(!A.fixed)A.rb.applyTorqueImpulse(vec(mul(ax,-J)),true)}
   }
@@ -8975,12 +9033,13 @@ function machines(S){
   if(t.y>1900){let e=exp(-dt*(t.y-1900)/900);k.rb.setLinvel(vec(mul(arr(k.rb.linvel()),e)),true)}
   if(!windy)return
   let rho=S.air(t.y),com=arr(k.rb.worldCom()),water=low&&wetV>0,hits=[],stiff=0
+  if(k.disc===undefined)k.disc=k.list.every(i=>roundOf(b.pieces[i])) // plain wheels are not propellers
   if(!k.I){let c0=mul(k.list.reduce((s,i)=>add(s,mul(b.pieces[i].c,b.pieces[i].mass)),O),1/k.m);k.I=max(.01,k.list.reduce((s,i)=>{let d=norm(sub(b.pieces[i].c,c0)),z=longAxis(b.pieces[i].f).size;return s+b.pieces[i].mass*(d*d*.6+z*z*.07)},0))}
   for(let [c,n,a] of skin(b,k)){
    let rn=qRot(q,n),at=add(o,qRot(q,c)),arm=sub(at,com),v=add(l,cross(w,arm)),vn=dot(v,rn);if(vn<=.02)continue
    let under=water&&at[1]<0&&land.height(at[0]+base[0],at[2]+base[2])<0,s=norm(v),lever=cross(arm,rn)
    // Pressure grows with speed times the speed into the face: a tilted plate lifts, a flat one drags.
-   let g=(under?145:rho*(1.2+18*(1-vn/s)**2)*1)*a*s,boost=!under&&spin>18&&b.isle.length>1&&norm(cross(w,arm))>speed*1.4?PROP:1
+   let g=(under?145:rho*(1.2+18*(1-vn/s)**2)*1)*a*s,boost=!under&&!k.disc&&spin>18&&b.isle.length>1&&norm(cross(w,arm))>speed*1.4?PROP:1
    hits.push([rn,arm,g*vn,boost]);stiff+=g*(1/(b.isle.length>1?b.mass:k.m)+dot(lever,lever)/k.I)
   }
   // Dividing by the total stiffness keeps an explicit step from overshooting, whatever the shape.
@@ -9026,14 +9085,59 @@ function machines(S){
   if(ctl.b?.rb)steady(ctl.b,dt)
   if(net)netClock=0
  }
+ // Why a vehicle will not go, in the player's words.
+ function trouble(b){
+  if(b.pieces.some(q=>q.m===ROCKET&&(q.mo||0)!==6)&&(rules.creative||b.pieces.some(q=>q.m===ROCKET&&q.e>0)))return ''
+  let turn=b.joints.map(j=>b.pieces[j.dev]),mot=b.pieces.filter(q=>q.m===MOTOR&&q.mo!==7),eng=b.pieces.filter(q=>q.m===ENGINE),slime=b.slimes.length
+  if(b.isle.some(k=>k.fixed))return '地面に固定されています。「切り離す」で外してください'
+  if(!mot.length&&!eng.length)return slime||b.pieces.some(q=>q.m===CORE)?'':b.pieces.some(q=>q.m===ROCKET)?'ロケットの燃料がありません。轟石で叩いて補給':'動力がありません。モーターか熱エンジンを付けてください'
+  if(!turn.some(q=>q.m!==BEARING))return 'オレンジの面に車輪が付いていません'
+  if(mot.length&&!mot.some(q=>q.pw>0)&&!eng.length)return b.pieces.some(q=>q.m===BATTERY||q.m===SOLAR)?(b.pieces.some(q=>q.m===BATTERY&&q.e>0)?'モーターまで電気が届いていません。鉄でつないでください':'電気が切れています。太陽電池で充電してください'):'モーターに電気がありません。バッテリーを鉄でつないでください'
+  if(eng.length&&!mot.some(q=>q.pw>0)&&!eng.some(q=>(q.T||0)>S.warmth()+60))return 'エンジンが冷えています。たき火のそばで熱してください'
+  return ''
+ }
  // Figures for the driver.
  function gauge(b){
   let g={e:0,cap:0,fuel:0,rockets:0,heat:0,engines:0}
   for(let q of b.pieces){if(q.m===BATTERY){g.e+=q.e||0;g.cap+=devFull[BATTERY]}if(q.m===ROCKET){g.fuel+=q.e||0;g.rockets++}if(q.m===ENGINE){g.engines++;g.heat=max(g.heat,q.T||0)}}
   return g
  }
- return {tick,ctl,gauge,wire,electric}
+ return {tick,ctl,trouble,gauge,wire,electric}
 }
+
+// Ready-made designs a player can build, ride and take apart. Each one is driven or flown in tests/machines.cjs.
+// A part is [piece, position, rotation, parent index, contact point].
+function assemble(list,at=O){
+ let P=[],L=[]
+ list.forEach(([q,p,r,parent,c],i)=>{P.push(movePiece({...q},r||qId,p));if(parent!==undefined)L.push({a:parent,b:i,p:c})})
+ return makeBody(P,L,at,qId)
+}
+const rawPart=(m,f)=>({m,f}),devPart=(m,o={})=>({...makeDevice(m),...o})
+const wheelOf=(r=.36,w=.14)=>rawPart(0,prism(16,r,r,w))
+const stoneOf=(a,b,c)=>rawPart(1,moveFaces(lumpFaces(5,13,.74),v=>[v[0]*a,v[1]*b,v[2]*c]))
+const sideways=x=>qAxis(Z,x*PI/2)
+const sampleList=[
+ {name:'石斧',note:'木を切る基本の道具',make:()=>[[rawPart(0,prism(6,.026,.022,.9)),O],[stoneOf(.12,.085,.05),[.04,.4,0],qId,0,[0,.4,0]]]},
+ {name:'石のハンマー',note:'石や鉱石を割る',make:()=>[[rawPart(0,prism(6,.028,.026,.85)),O],[rawPart(1,block(.2,.11,.11)),[0,.4,0],qId,0,[0,.37,0]]]},
+ {name:'いかだ',note:'水に浮く。上に乗せて使う',make:()=>{let L=[[rawPart(0,block(1.5,.1,.16,1)),O]];for(let i=0;i<5;i++)L.push([rawPart(0,prism(8,.13,.13,2.2)),[-.6+i*.3,-.17,0],qAxis(X,PI/2),0,[-.6+i*.3,-.05,0]]);L.push([devPart(SEAT),[0,.26,0],qId,0,[0,.05,0]]);return L}},
+ {name:'熱エンジン車',note:'エンジンを火で熱してから乗る',make:()=>{
+  let L=[[rawPart(0,block(.9,.1,1.8,1)),O],[devPart(SEAT),[0,.26,.1],qId,0,[0,.05,.1]]]
+  for(let sx of [-1,1])for(let sz of [-1,1]){let e=sz>0,k=L.length;L.push([devPart(e?ENGINE:BEARING),[sx*(e?.6:.49),-.1,sz*.7],sideways(sx),0,[sx*.45,-.03,sz*.7]]);L.push([wheelOf(.34),[sx*(e?.84:.61),-.1,sz*.7],qAxis(Z,PI/2),k,[sx*(e?.75:.525),-.1,sz*.7]])}
+  return L}},
+ {name:'電気自動車',note:'太陽電池で充電しながら走る',make:()=>{
+  let L=[[rawPart(0,block(1,.1,2,1)),O],[rawPart(4,block(.05,.05,1.9)),[0,-.07,0],qId,0,[0,-.05,0]],[devPart(SEAT),[0,.26,.1],qId,0,[0,.05,.1]],[devPart(BATTERY),[0,-.21,0],qId,1,[0,-.095,0]],[rawPart(4,block(.05,.62,.05)),[0,.3,.98],qId,1,[0,-.02,.95]],[devPart(SOLAR),[0,.635,.98],qId,4,[0,.61,.98]]]
+  for(let sx of [-1,1])for(let sz of [-1,1]){let k=L.length;L.push([rawPart(4,block(.5,.05,.06)),[sx*.27,-.12,sz*.75],qId,1,[sx*.02,-.095,sz*.75]]);L.push([devPart(MOTOR),[sx*.62,-.12,sz*.75],sideways(sx),k,[sx*.52,-.12,sz*.75]]);L.push([wheelOf(),[sx*.8,-.12,sz*.75],qAxis(Z,PI/2),k+1,[sx*.72,-.12,sz*.75]])}
+  return L}},
+ {name:'プロペラ飛行機',note:'前に倒して加速し「上昇」で離陸',make:()=>{
+  let L=[[rawPart(0,block(.2,.22,3,1)),O],[rawPart(0,block(5,.035,.9,1)),[0,.13,-.25],qAxis(X,.05),0,[0,.12,-.25]],[rawPart(0,block(1.7,.03,.5,1)),[0,.13,1.35],qId,0,[0,.12,1.35]],[rawPart(0,block(.03,.7,.5,1)),[0,.45,1.35],qId,2,[0,.14,1.35]],[devPart(SEAT),[0,.36,.35],qId,0,[0,.12,.35]],[devPart(BATTERY),[0,0,-1.6],qAxis(X,PI/2),0,[0,0,-1.5]],[devPart(MOTOR),[0,0,-1.82],qAxis(X,PI/2),5,[0,0,-1.72]],[rawPart(0,prism(8,.07,.07,.08)),[0,0,-1.96],qAxis(X,PI/2),6,[0,0,-1.92]]]
+  for(let k of [-1,1])L.push([rawPart(0,block(.6,.02,.24,1)),[k*.33,0,-1.96],qAxis(X,k*(PI/2+.5)),7,[k*.06,0,-1.96]])
+  for(let [x,z,d] of [[-.6,-.7,0],[.6,-.7,0],[0,1.3,.3]]){let k=L.length,s=x<0?-1:1;L.push([rawPart(0,block(.06,.5-d,.06,1)),[x*.4,-.34+d/2,z],qId,0,[x*.2,-.1,z]]);L.push([devPart(BEARING),[x*.4+s*.065,-.55+d,z],sideways(s),k,[x*.4+s*.03,-.55+d,z]]);L.push([wheelOf(.17,.08),[x*.4+s*.14,-.55+d,z],qAxis(Z,PI/2),k+1,[x*.4+s*.1,-.55+d,z]])}
+  return L}},
+ {name:'ロケット台',note:'「上昇」で宇宙まで飛ぶ',make:()=>[[rawPart(0,block(.9,.12,.9,1)),O],[devPart(SEAT),[0,.27,0],qId,0,[0,.06,0]],[devPart(ROCKET),[-.3,-.46,0],qId,0,[-.3,-.06,0]],[devPart(ROCKET),[.3,-.46,0],qId,0,[.3,-.06,0]]]},
+ {name:'風力発電機',note:'強い所へ置くと電気がたまる',skip:true,make:()=>[]}
+].filter(s=>!s.skip)
+// The same shape as a registered blueprint.
+function sampleBook(){return sampleList.map(s=>{let b=assemble(s.make());return {name:s.name,note:s.note,s:packBody(b),need:recipe(b),mass:b.mass,parts:b.pieces.length,grip:[0,0,0],sample:true}})}
 
 // The sandbox: physics world, the player, things held in the hand, cutting and joining, saving.
 // R is Rapier. Positions are kept in world metres (doubles); the physics runs around a moving origin `o`.
@@ -9120,7 +9224,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  function lift(raw){let b=wake(raw),v=b.rb.linvel();read(b);let c=baked(b);remove(b);c.speed=[v.x,v.y,v.z];return c}
  // Rebuilds a body whose material or shape changed.
  function renew(b){
-  if(hand.b===b){let c=bodyMass(b);for(let q of b.pieces)movePiece(q,qId,mul(c,-1));for(let l of b.links)l.p=sub(l.p,c);hand.grip=sub(hand.grip,c);hand.stats=toolStats(b,hand.grip);b.rev=(b.rev||0)+1;return b}
+  if(hand.b===b){let c=bodyMass(b);for(let q of b.pieces)movePiece(q,qId,mul(c,-1));for(let l of b.links)l.p=sub(l.p,c);hand.touch=sub(hand.touch||O,c);{let t=takeHold(b,hand.touch,hand.way||0);hand.grip=t.grip;hand.stats=toolStats(b,t.grip,t.u,t.handle)}b.rev=(b.rev||0)+1;return b}
   let c=lift(b);c.rev=(b.rev||0)+1;recenter(c);return place(c,c.speed)
  }
  function remove(b){disembody(b);bodies.delete(b.id)}
@@ -9141,13 +9245,17 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   let stored=chunks.has(k)?[]:(records.get(k)?.b||[]).map(unpackBody)
   return wildOf(k).map(form).concat(stored)
  }
- function openChunk(k){
+ // Colliders of untouched things are made a few at a time so that crossing into new land does not stutter.
+ function finish(k,c,n=1e9){
+  while(c.queue.length&&n-->0){let e=c.queue.shift();if(records.get(k)?.gone.includes(e.w.id))continue;let b=form(e);b.wild=[k,e.w.id];b.fumarole=e.w.kind==='fumarole';embody(b,true);c.wild.push(b)}
+ }
+ function openChunk(k,gentle){
   let [cx,cz]=k.split(',').map(Number),n=16,h=new Float32Array((n+1)*(n+1))
   for(let i=0;i<=n;i++)for(let j=0;j<=n;j++)h[i+j*(n+1)]=land.height(cx*CHUNK+j*2,cz*CHUNK+i*2)
   let t=inScene([(cx+.5)*CHUNK,0,(cz+.5)*CHUNK]),ground=world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(t.x,0,t.z))
   world.createCollider(R.ColliderDesc.heightfield(n,n,h,{x:CHUNK,y:1,z:CHUNK}).setFriction(.9).setCollisionGroups(groups(SOLID,PLAYER|SOLID|LEAVES)),ground)
   let c={ground,wild:[]};chunks.set(k,c)
-  for(let e of wildOf(k)){let b=form(e);b.wild=[k,e.w.id];b.fumarole=e.w.kind==='fumarole';embody(b,true);c.wild.push(b)}
+  c.queue=wildOf(k).slice();if(!gentle)finish(k,c)
   let r=records.get(k)
   if(r&&r.b.length){for(let s of r.b)place(unpackBody(s));r.b=[];dirty.add(k);liveIn.add(k)}
  }
@@ -9165,7 +9273,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  let lastChunk=''
  function stream(all){
   let k=ck(me.p[0],me.p[2])
-  if(k===lastChunk&&!all&&chunks.size===9)return
+  if(k===lastChunk&&!all&&chunks.size===9){for(let [j,c] of chunks)if(c.queue.length){finish(j,c,3);break}return}
   lastChunk=k
   let [cx,cz]=k.split(',').map(Number),want=new Set()
   for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)want.add((cx+i)+','+(cz+j))
@@ -9174,7 +9282,8 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
    if(max(abs(x-cx),abs(z-cz))>2||chunks.size>14)closeChunk(j)
   }
   if(!chunks.has(k))openChunk(k)
-  for(let j of want)if(!chunks.has(j)){openChunk(j);if(!all)break}
+  for(let j of want)if(!chunks.has(j)){openChunk(j,!all);if(!all)break}
+  for(let [j,c] of chunks)if(c.queue.length){finish(j,c,all?1e9:3);if(!all)break}
   // Things that rolled beyond the loaded ground go back to storage.
   for(let b of [...bodies.values()]){let j=ck(...flat(read(b).p));if(!chunks.has(j))stow(b,j)}
   if(max(abs(me.p[0]-o[0]),abs(me.p[2]-o[2]))>1100)rebase()
@@ -9210,7 +9319,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  function walk(dt,input){
   let x=(input.right||0)-(input.left||0),z=(input.up||0)-(input.down||0),k=hypot(x,z)
   if(k>1){x/=k;z/=k}
-  let load=hand.b?clip(1-(hand.b.mass-8)/160,.45,1):1,wet=me.p[1]<-.75&&land.height(me.p[0],me.p[2])<0,v=(input.run?7.2:4.6)*load*(wet?.55:1)
+  let load=clip(1-((hand.b?hand.b.mass:0)+weigh()*.5-8)/160,.42,1),wet=me.p[1]<-.75&&land.height(me.p[0],me.p[2])<0,v=(input.run?7.2:4.6)*load*(wet?.55:1)
   let dx=(sin(me.yaw)*z+cos(me.yaw)*x)*v*dt,dz=(-cos(me.yaw)*z+sin(me.yaw)*x)*v*dt
   if(wet){me.vy+=((-1.05-me.p[1])*9-me.vy*3)*dt;if(input.jump)me.vy=2.4}
   else if(rules.creative&&input.jump){me.vy=min(9,me.vy+40*dt);me.ground=false}
@@ -9228,9 +9337,9 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  }
 
  // ---- looking at things
- function cast(from,dir,far=REACH){
+ function cast(from,dir,far=REACH,skip=null){
   let ray=new R.Ray(inScene(from),{x:dir[0],y:dir[1],z:dir[2]})
-  let hit=world.castRayAndGetNormal(ray,far,true,undefined,groups(PLAYER|SOLID,SOLID|LEAVES),undefined,body)
+  let hit=world.castRayAndGetNormal(ray,far,true,undefined,groups(PLAYER|SOLID,skip?SOLID:SOLID|LEAVES),undefined,body,skip?c=>{let o=owner.get(c.handle);return !o||o[0]!==skip&&o[0].fixed}:undefined)
   if(!hit)return null
   let t=hit.timeOfImpact??hit.toi,own=owner.get(hit.collider.handle)
   return {t,p:add(from,mul(dir,t)),n:[hit.normal.x,hit.normal.y,hit.normal.z],b:own?.[0]||null,i:own?own[1]:-1}
@@ -9253,10 +9362,30 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  }
 
  // ---- hands
- function hold(b,grip){
-  hand.b=b;hand.grip=grip;hand.stats=toolStats(b,grip);mode.join=false;mode.turn=qId;swing=null
+ function hold(b,touch,way=0){
+  let t=takeHold(b,touch,way);hand.b=b;hand.grip=t.grip;hand.way=way;hand.touch=touch;hand.stats=toolStats(b,t.grip,t.u,t.handle);mode.join=false;mode.turn=qId;swing=null
   let kinds=new Set(b.pieces.map(q=>q.m));kinds.forEach(m=>found.add(m));on('grab',{b,axe:kinds.has(0)&&(kinds.has(1)||kinds.has(2)||kinds.has(4))&&hand.stats.lever>.2})
  }
+ // ---- the belt pouch: four things to carry besides the one in the hand
+ const pouch=[0,1,2,3].map(i=>meta.pouch?.[i]||null),weigh=()=>pouch.reduce((a,x)=>a+(x?x.kg:0),0)
+ function pocket(i){
+  let b=hand.b,x=pouch[i]
+  if(me.ride||swing)return
+  if(!b&&!x)return say('持っている物を、ここにしまえます')
+  if(b){
+   if(b.pieces.some(q=>q.fu||q.T>90))return say('熱い物はしまえません')
+   if(b.mass>26)return say('大きすぎてしまえません（26 kgまで）')
+   if(weigh()-(x?x.kg:0)+b.mass>60)return say('腰袋がいっぱいです（合計60 kgまで）')
+   pouch[i]={s:packBody(b),touch:(hand.touch||O).map(milli),way:hand.way||0,kg:b.mass};release()
+  }else pouch[i]=null
+  if(x){let n=unpackBody(structuredClone(x.s));hold(n,x.touch,x.way)}
+  on('pocket');return true
+ }
+ let home=meta.home||[0,0]
+ const homeSpot=()=>[home[0],land.height(...home)+.1,home[1]]
+ function settle(){home=[me.p[0],me.p[2]];on('home');say('ここを復活地点にしました')}
+ // Changes the hold: end of the handle, middle, turned round.
+ function regrip(){if(!hand.b||swing)return;hold(hand.b,hand.touch||O,((hand.way||0)+1)%3);say('持ち方：'+['柄の端','柄の中ほど','逆向き'][hand.way]);return true}
  function grab(dir){
   if(hand.b||me.ride)return
   let h=target(dir)
@@ -9280,11 +9409,30 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   }
   let n=h.b?h.n:h.n[1]>.75?Y:h.n,frame=h.b?h.at.q:qAxis(Y,-me.yaw),lone=hand.b.pieces.length===1&&isDev(hand.b.pieces[0].m)?hand.b.pieces[0]:null,point=h.p
   if(lone)frame=qMul(deviceFrame(lone.m,n,frame),qInv(lone.o||qId))
+  else frame=qMul(naturalFrame(hand.b,h,n,frame),qId)
   let q=qMul(frame,mode.turn)
   if(mode.snap&&h.b)point=snap(h)
   let back=qInv(q),all=hand.b.pieces.flatMap(x=>x.f),e=spanOf(all,qRot(back,n)),t1=perp(n),t2=cross(n,t1),sink=.012
   let c1=spanOf(all,qRot(back,t1)),c2=spanOf(all,qRot(back,t2)),off=add(mul(t1,-(c1[0]+c1[1])/2),mul(t2,-(c2[0]+c2[1])/2))
   return {h,point,n,p:add(add(point,off),mul(n,-e[0]-sink)),q}
+ }
+ // How a plain piece would naturally be set: a wheel flat on its axle, a board flat, a stick standing up, a beam lying across.
+ function naturalFrame(b,h,n,base){
+  if(b.pieces.length!==1)return base
+  let q=b.pieces[0],disc=roundOf(q),ax=longAxis(q.f),aim=null,to=n
+  if(disc&&disc.h<disc.r*1.2)aim=disc.axis
+  else{
+   let p=perp(ax.axis),c=cross(ax.axis,p),w=0,thin=1e9,dir=p,wide=0
+   for(let k=0;k<12;k++){let d=qRot(qAxis(ax.axis,k*PI/12),p),e=spanOf(q.f,d),s=e[1]-e[0];if(s<thin){thin=s;dir=d}wide=max(wide,s)}
+   if(wide>thin*2.2)aim=dir
+   else if(ax.long){
+    aim=ax.axis
+    if(h.b){let t=longAxis(h.piece.f),l=qRot(h.at.q,t.axis);if(t.long&&abs(dot(l,n))<.5&&q.V>.004)to=unit(cross(n,l))}
+   }else return base
+  }
+  // Turn the chosen axis onto its target by the shortest way, keeping the rest of the frame.
+  let from=qRot(base,aim);if(dot(from,to)<0)to=mul(to,-1)
+  let axis=cross(from,to),s=norm(axis);return s<1e-4?base:qMul(qAxis(mul(axis,1/s),Math.atan2(s,dot(from,to))),base)
  }
  // Machine parts sit with their base (or, for turning parts and rockets, their fixed end) on the surface, facing the way the player looks.
  function deviceFrame(m,n,base){
@@ -9361,7 +9509,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  // ---- swinging and breaking
  function strike(){
   if(!hand.b||swing||mode.join)return
-  swing={t:0,time:hand.stats.time,hit:false};on('swing')
+  swing={t:0,time:hand.stats.time,hit:false,struck:false,seed:(time*7|0)%3};on('swing')
  }
  // Pulls one piece off a construct; what is left of a machine keeps its will only while it is whole.
  function knock(b,i,push=O){
@@ -9375,6 +9523,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  function land_(){
   let h=target()
   if(!h)return
+  if(swing)swing.struck=true
   if(!h.b)return on('thud',{p:h.p,n:h.n,m:-1})
   let tool=hand.stats,q=h.piece,edge=hand.b.pieces[tool.piece],dir=forward(),hot=q.T||0
   if(q.m===LEAF){
@@ -9407,6 +9556,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   let b=wake(h.b);read(b);q=b.pieces[h.i]
   let force=tool.power*bite(tool,q.m);q.at={...job.plane,mode:mode.cut};q.d=job.got+force
   on('hit',{p:h.p,n:h.n,m:q.m,weak:bite(tool,q.m)<.5,left:max(0,1-q.d/job.need)})
+  if(b.fixed&&q.m===0){let i=b.pieces.findIndex(x=>x.m===LEAF);if(i>=0)on('shed',{p:spotOf(b,i),few:true})}
   wearTool(tool,q.m)
   if(q.d>=job.need){
    let tree=b.pieces.some(y=>y.m===LEAF)&&b.fixed,k=poseOf(b,h.i),n=qRot(k.q,job.plane.n);b=lift(b)
@@ -9422,9 +9572,16 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
      if(tall)x.rb.applyTorqueImpulse({x:dir[2]*x.mass*.8,y:0,z:-dir[0]*x.mass*.8},true)
     }
    }
-   remember({before,after:parts.map(x=>x.id)});on('split',{p:h.p,m:q.m,tree})
+   remember({before,after:parts.map(x=>x.id)});on('split',{p:h.p,m:q.m,tree});if(tree)shed(b,parts)
    if(isSlime(q.m)&&!parts.some(x=>x.mob))on('kill',{p:h.p,mob:'slime'})
   }else if(b.live)shove(b,dir)
+ }
+ // A felled tree groans, sheds leaves, and sometimes the fruit that was in its crown.
+ function shed(b,parts){
+  let top=parts.find(x=>!x.fixed&&x.pieces.some(q=>q.m===LEAF));if(!top)return
+  let i=top.pieces.findIndex(q=>q.m===LEAF),p=spotOf(top,i);on('creak',{p});on('shed',{p})
+  if(top.pieces[i].pine)return
+  for(let n=0,k=wildRandom(round(b.p[0]*7),round(b.p[2]*7),5)*3.4|0;n<k;n++)place(makeBody([{m:FRUIT,f:moveFaces(lumpFaces(n+2,12,.8),v=>mul(v,.068))}],[],add(p,[n*.5-.5,-1.2,.3*n]),qId))
  }
  const solidify=x=>x.pieces[0]
  const shove=(b,dir)=>{let k=min(b.mob?b.mass*2.4:3,b.mass*(b.mob?2.4:.2));b.rb.applyImpulse({x:dir[0]*k,y:b.mob?k*.5:0,z:dir[2]*k},true)}
@@ -9502,7 +9659,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   return makeBody([{...b.pieces[0],f:best,at:null,d:0}],[],b.p,b.q)
  }
  function build(i){
-  let plan_=book[i],have=stock()
+  let plan_=typeof i==='object'?i:book[i],have=stock()
   if(hand.b)return say('先に、手に持っている物を置いてください')
   for(let m in plan_.need)if((have[m]||0)<plan_.need[m]*.995)return say('近くの'+matterList[m].name+'が足りません')
   let pool=supplies().sort((a,b)=>a.mass-b.mass)
@@ -9517,8 +9674,13 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   }
   history=[]
   let b=unpackBody(structuredClone(plan_.s));b.id=0
-  if(b.mass<=LIFT){hold(b,plan_.grip)}
-  else{let e=spanOf(b.pieces.flatMap(q=>q.f),qRot(qInv(b.q),Y)),x=me.p[0]+sin(me.yaw)*3,z=me.p[2]-cos(me.yaw)*3;b.p=[x,land.height(x,z)-e[0]+.05,z];for(let q of b.pieces)q.r=0;b.fixed=false;place(b)}
+  if(b.mass<=LIFT&&!b.pieces.some(q=>q.m===SEAT)){hold(b,plan_.grip)}
+  else{
+   // Large things stand ready in front of the player, nose away, clear of the ground on every side.
+   if(plan_.sample)b.q=qAxis(Y,-me.yaw)
+   let all=b.pieces.flatMap(q=>q.f),e=spanOf(all,qRot(qInv(b.q),Y)),f=[sin(me.yaw),0,-cos(me.yaw)],back=spanOf(all,qRot(qInv(b.q),f))[0],d=2.1-back,x=me.p[0]+f[0]*d,z=me.p[2]+f[2]*d,top=-Infinity
+   for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)top=max(top,land.height(x+i*.9,z+j*.9))
+   b.p=[x,max(top,-.3)-e[0]+.06,z];for(let q of b.pieces)q.r=0;b.fixed=false;place(b)}
   on('built')
  }
 
@@ -9536,7 +9698,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  }
  function rideDir(){let r=me.ride,q=r.b.pieces[r.i],k=poseOf(r.b,r.i);return qRot(k.q,qRot(q.o||qId,[0,0,-1]))}
  function rideSize(){let r=me.ride;if(r.size&&r.of===r.b)return r.size;let m=2;for(let q of r.b.pieces)m=max(m,norm(sub(q.c,r.b.pieces[r.i].c))+longAxis(q.f).size*.5);r.of=r.b;return r.size=m}
- function rideEye(){let r=me.ride,s=spotOf(r.b,r.i),d=2.6+rideSize()*1.25,f=forward(),e=add(add(s,mul(f,-d)),[0,.8+rideSize()*.22,0]);e[1]=max(e[1],land.height(e[0],e[2])+.4);return e}
+ function rideEye(){let r=me.ride,s=r.eye||spotOf(r.b,r.i),d=2.6+rideSize()*1.25,f=forward(),top=[0,.8+rideSize()*.22,0],to=add(mul(f,-d),top),hit=cast(add(s,top),unit(sub(to,top)),d,r.b);if(hit&&hit.t<d)to=add(top,mul(unit(sub(to,top)),max(1.2,hit.t-.3)));let e=add(s,to);e[1]=max(e[1],land.height(e[0],e[2])+.4);return e}
  function leave(){
   if(!me.ride)return
   let {b,i}=me.ride,s=b.rb?spotOf(b,i):b.p,f=forward(),side=[cos(me.yaw),0,sin(me.yaw)];me.ride=null
@@ -9561,7 +9723,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  }
  function respawn(){
   if(me.ride)leave()
-  if(hand.b)put();me.p=[0,land.height(0,0)+.1,0];me.hp=100;me.vy=0;mode.join=false;stream(true);putMe();on('respawn')
+  if(hand.b)put();me.p=homeSpot();me.hp=100;me.vy=0;mode.join=false;stream(true);putMe();on('respawn')
  }
  // Fast propellers turn a lot in one step; two half steps keep their axles true.
  function turns(q,h){if(!me.ride?.b?.joints?.length)return world.step(q,h);world.timestep=1/120;world.step(q,h);world.step(q,h);world.timestep=1/60}
@@ -9573,7 +9735,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   }else{gear.ctl.b=null;walk(dt,input)}
   gear.tick(dt);life.tick(dt);turns(quiet,hooks);shocks()
   if(me.ride){let b=me.ride.b;if(!b.rb){let n=bodies.get(b.id);if(n&&n.pieces[me.ride.i]?.m===SEAT)me.ride.b=n;else leave()}}
-  if(me.ride){read(me.ride.b);let l=me.ride.b.rb.linvel();me.speed=hypot(l.x,l.y,l.z)}
+  if(me.ride){read(me.ride.b);let l=me.ride.b.rb.linvel();me.speed=hypot(l.x,l.y,l.z);let r=me.ride,s=spotOf(r.b,r.i),v=[l.x,l.y,l.z];r.eye=r.eye&&norm(sub(r.eye,s))<12?add(r.eye,mul(sub(add(s,mul(v,-.05)),r.eye),min(1,dt*14))):s}
  }
  function step(dt,input={}){
   stream();time+=dt;clock+=dt;rest=min(rest+dt,.05)
@@ -9595,12 +9757,12 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   for(let k of keys){let r=records.get(k)||{gone:[],b:[]};out[k]={gone:r.gone,b:r.b.concat(now.get(k)||[])}}
   unsaved.clear();liveIn.clear();for(let k of now.keys())liveIn.add(k)
   if(me.ride){let s=me.p;s[1]=max(s[1],land.height(s[0],s[2]))}
-  return {chunks:out,meta:{version:1,seed:land.seed,next:nextId,p:me.p.map(milli),hp:round(me.hp),clock:round(clock),found:[...found],creative:rules.creative,peace:rules.peace,yaw:me.yaw,pitch:me.pitch,hand:hand.b?{s:packBody(hand.b),grip:hand.grip}:null,book,done}}
+  return {chunks:out,meta:{version:1,seed:land.seed,next:nextId,p:me.p.map(milli),hp:round(me.hp),clock:round(clock),found:[...found],creative:rules.creative,peace:rules.peace,yaw:me.yaw,pitch:me.pitch,hand:hand.b?{s:packBody(hand.b),grip:hand.grip}:null,book,done,pouch,home}}
  }
  stream(true);putMe();world.step()
  if(meta.hand)hold(unpackBody(meta.hand.s),meta.hand.grip)
  aim=target()
- return {land,me,hand,mode,book,done,bodies,chunks,dirty,origin:o,step,grab,put,join,detach,turn,strike,undo,register,build,spawn,stock,sit,leave,upright,setting,eat,respawn,rules,found,gear,life,poseOf,spotOf,daylight,air,gravity,explode,hurt,place,lift,pose,target,plan,pack,scenery,eye,forward,ck,
+ return {regrip,pouch,pocket,weigh,homeSpot,settle,home:()=>home,land,me,hand,mode,book,done,bodies,chunks,dirty,origin:o,step,grab,put,join,detach,turn,strike,undo,register,build,spawn,stock,sit,leave,upright,setting,eat,respawn,rules,found,gear,life,poseOf,spotOf,daylight,air,gravity,explode,hurt,place,lift,pose,target,plan,pack,scenery,eye,forward,ck,
   aim:()=>aim,swing:()=>swing,history:()=>history.length,time:()=>time,physics:world,warp(p){if(me.ride)leave();me.p=p;me.vy=0;stream(true);putMe();world.step()}}
 }
 
@@ -9635,7 +9797,7 @@ function sceneView(canvas,options={}){
   }`}))
  sky.renderOrder=-10;sky.frustumCulled=false;scene.add(sky)
  textures.load('sky_day',img=>{let t=new T.Texture(img);t.colorSpace=T.SRGBColorSpace;t.wrapS=t.wrapT=T.MirroredRepeatWrapping;t.needsUpdate=true;skyU.map.value=t;skyU.mapOn.value=1})
- const far=new T.Group();scene.add(far)
+ const far=new T.Group(),puffs=[];scene.add(far)
  {
   for(let ring of [0,1])for(let i=0;i<20;i++){
    let a=(i+ring*.5)*PI*2/20+wildRandom(i,ring,31)*.2,r=ring?1230:1040,h=(ring?210:120)+wildRandom(i,ring,32)*(ring?130:100),w=h*(1.05+wildRandom(i,ring,33)*.6)
@@ -9651,7 +9813,7 @@ function sceneView(canvas,options={}){
   let mat=new T.SpriteMaterial({map:textures.get('cloud'),transparent:true,opacity:.9,fog:false,depthWrite:false})
   for(let i=0;i<16;i++){
    let s=new T.Sprite(mat),r=520+wildRandom(i,41)*420,a=i*2.4,w=170+wildRandom(i,42)*190
-   s.position.set(cos(a)*r,190+wildRandom(i,43)*170,sin(a)*r);s.scale.set(w,w*.5,1);far.add(s)
+   s.position.set(cos(a)*r,190+wildRandom(i,43)*170,sin(a)*r);s.scale.set(w,w*.5,1);s.userData=[r,a];puffs.push(s);far.add(s)
   }
  }
 
@@ -9871,19 +10033,21 @@ function sceneView(canvas,options={}){
   t.things=new T.Mesh(soup(list,[t.cx*CHUNK,0,t.cz*CHUNK]),solidMat);t.things.castShadow=t.things.receiveShadow=true;scene.add(t.things);placeTile(t)
  }
  function tilesAround(budget){
-  let cx=floor(sim.me.p[0]/CHUNK),cz=floor(sim.me.p[2]/CHUNK),R=set.quality==='low'?3:4,todo=[]
+  let cx=floor(sim.me.p[0]/CHUNK),cz=floor(sim.me.p[2]/CHUNK),R=set.quality==='low'?3:4,todo=[],late=false
   for(let [k,t] of tiles)if(max(abs(t.cx-cx),abs(t.cz-cz))>R+1){drop(t);tiles.delete(k)}
   for(let i=-R;i<=R;i++)for(let j=-R;j<=R;j++){
    let k=(cx+i)+','+(cz+j),t=tiles.get(k),d=max(abs(i),abs(j))
    if(!t)todo.push([hypot(i,j),k,cx+i,cz+j])
-   else if(sim.dirty.has(k)){things(t);sim.dirty.delete(k)}
+   else if(t.things===undefined)todo.push([hypot(i,j)+.2,k])
+   else if(sim.dirty.has(k)&&(d<=1||!late)){if(d>1)late=true;things(t);sim.dirty.delete(k)}
    else if(set.grass&&d<=2&&t.plants===undefined)todo.push([hypot(i,j)+.5,k])
    if(t?.plants)t.plants.visible=!!set.grass&&d<=2
   }
   todo.sort((a,b)=>a[0]-b[0])
   for(let [,k,x,z] of todo.slice(0,budget)){
    let t=tiles.get(k)
-   if(!t){t={cx:x,cz:z,ground:chunkGround(x,z),things:null,plants:undefined};tiles.set(k,t);scene.add(t.ground);things(t);sim.dirty.delete(k)}
+   if(!t){t={cx:x,cz:z,ground:chunkGround(x,z),things:undefined,plants:undefined};tiles.set(k,t);scene.add(t.ground)}
+   else if(t.things===undefined){t.things=null;things(t);sim.dirty.delete(k)}
    else{t.plants=plants(t.cx,t.cz);if(t.plants)scene.add(t.plants)}
    placeTile(t)
   }
@@ -9898,8 +10062,17 @@ function sceneView(canvas,options={}){
  function meshOf(b,only){let m=new T.Mesh(soup([b],null,only),solidMat);m.castShadow=m.receiveShadow=true;scene.add(m);return m}
  function toss(e){for(let m of e.list){scene.remove(m);m.geometry.dispose()}}
  const setPose=(m,p,q)=>{m.position.set(p[0]-base_[0],p[1],p[2]-base_[2]);m.quaternion.set(...q)}
+ const H_PI=PI/2
  let heldMesh=null,heldFor=null,heldRev=0
- const glove=new T.Mesh(kit.build().add(kit.ball(.062,10,8),0xf08a2e,[0,0,0],O,[1,.85,1.1]).add(kit.cyl(.045,.055,.2,10),0x22384a,[.02,-.03,.13],[1.45,0,0]).done(),new T.MeshLambertMaterial({vertexColors:true}));glove.visible=false;scene.add(glove)
+ // The arm: a gloved fist at the origin, its sleeve running back along +Z.
+ const glove=new T.Mesh((()=>{
+  let b=kit.build(),skin=0xe08a3c,seam=0xb5642a,cloth=0x2c4a63,trim=0xeee6d2
+  b.add(kit.rbox(.105,.085,.1,.032),skin,[0,0,.005])
+  for(let i=0;i<4;i++)b.add(kit.rbox(.023,.092,.05,.011),skin,[-.039+i*.026,-.002,-.045])
+  b.add(kit.rbox(.034,.032,.082,.014),seam,[-.05,.034,-.012],[.1,.5,0])
+  b.add(kit.cyl(.046,.052,.06,12),trim,[0,0,.08],[H_PI,0,0]).add(kit.cyl(.052,.075,.46,12),cloth,[0,0,.33],[H_PI,0,0])
+  return b.done()
+ })(),new T.MeshLambertMaterial({vertexColors:true}));glove.visible=false;glove.frustumCulled=false;scene.add(glove)
  const lineGeo=new T.BufferGeometry();lineGeo.setAttribute('position',new T.BufferAttribute(new Float32Array(96*3),3))
  const line=(col)=>{let g=lineGeo.clone(),m=new T.LineSegments(g,new T.LineBasicMaterial({color:col,depthTest:false,transparent:true,opacity:.95}));m.frustumCulled=false;m.renderOrder=20;scene.add(m);return m}
  const cutLine=line(0xffc56c),glowPlane=new T.Mesh(new T.BufferGeometry(),new T.MeshBasicMaterial({color:0xffb347,transparent:true,opacity:.34,side:T.DoubleSide,depthTest:false,depthWrite:false}));glowPlane.frustumCulled=false;glowPlane.renderOrder=19;scene.add(glowPlane)
@@ -9917,20 +10090,70 @@ function sceneView(canvas,options={}){
   let P=[];for(let i=2;i<w.length;i++)P.push(...w[0],...w[i-1],...w[i])
   glowPlane.geometry.dispose();glowPlane.geometry=new T.BufferGeometry();glowPlane.geometry.setAttribute('position',new T.Float32BufferAttribute(P,3))
  }
- // Grip, handle and edge directions in camera space, moved through the blow.
- function heldPose(cam){
-  let b=sim.hand.b,s=sim.hand.stats,sw=sim.swing(),size=b.pieces.reduce((a,q)=>max(a,...q.f.flatMap(f=>f.p.map(v=>norm(sub(v,sim.hand.grip))))),0)
-  let slim=W<H,bulky=b.mass>26||size>1.35,k=0
-  if(sw){let t=sw.t/sw.time;k=t<.3?-ease(0,.3,t)*.75:t<.55?-.75+ease(.3,.52,t)*2.35:1.6*(1-ease(.55,1,t))}
-  let at=bulky?[0,-.95,-1.5-min(1.3,size*.5)]:[slim?.23:.42,s.lever?-.5:-.4,slim?-.86:-.84]
-  let U=unit(bulky?[1,.12,-.1]:[slim?.06:-.04,.78,-.62]),F=unit(sub([-.18,-.3,-1],mul(U,dot([-.18,-.3,-1],U))))
-  let c=cos(-k),n=sin(-k),tilt=v=>[v[0],v[1]*c-v[2]*n,v[1]*n+v[2]*c]
-  U=tilt(U);F=tilt(F);at=add(at,[-.1*max(0,k),.06*max(0,-k)-.02*k,-.3*max(0,k)])
-  let u=s.u,f=unit(sub(s.dir,mul(u,dot(s.dir,u)))),A=qBasis(U,F,cross(U,F)),B=qBasis(u,f,cross(u,f)),q=qMul(A,qInv(B)),cq=[cam.q.x,cam.q.y,cam.q.z,cam.q.w]
-  let Qw=qMul(cq,q),grip=add(cam.eye,qRot(cq,at))
-  return {q:Qw,p:sub(grip,qRot(Qw,sim.hand.grip)),grip,cq,bulky}
+ // ---- the held thing. Poses are in camera space: x right, y up, -z ahead.
+ // A blow is one turn about a fixed axle, set so the head meets the crosshair at the moment of impact.
+ const turnAbout=(v,n,a)=>qRot(qAxis(n,a),v),blend=(a,b,k)=>add(mul(a,1-k),mul(b,k))
+ const slerp=(a,b,k)=>{let d=a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3],s=d<0?-1:1;return qNorm(a.map((v,i)=>v*(1-k)+b[i]*s*k))}
+ let sway=[0,0],lastLook=null,raise=1,heldSize=0,heldKey=null
+ function heldPose(cam,dt){
+  let b=sim.hand.b,s=sim.hand.stats,sw=sim.swing(),slim=W<H
+  if(heldKey!==s){heldKey=s;raise=heldFor===b?.55:0;heldSize=0;for(let q of b.pieces)for(let f of q.f)for(let v of f.p)heldSize=max(heldSize,norm(sub(v,sim.hand.grip)))}
+  raise=min(1,raise+dt*4.5)
+  let bulky=b.mass>48||s.handle<0&&heldSize>.42||s.handle>=0&&s.lever<=.12&&heldSize>.6,wand=s.lever>.12&&!bulky
+  // How far through the blow: -1 drawn back, 0 impact, above 0 follow-through.
+  let t=sw?sw.t/sw.time:1,phase=0,active=0
+  if(sw){
+   active=t<.3?ease(0,.3,t):t<.62?1:1-ease(.62,1,t)
+   phase=t<.36?-ease(0,.34,t):t<.5?-1+((t-.36)/.14)**1.7:sw.struck?(t<.56?-.05*sin((t-.5)/.06*PI):-.1*ease(.56,.75,t)):ease(.5,.64,t)*.42
+  }
+  let at,U,F
+  if(wand){
+   let hit=[slim?.12:.2,-.3,-.58],aim_=unit(sub([0,-.02,-(1+s.reach*.5)],hit)),down=unit(sub([-.42,-1,-.12],mul(aim_,dot([-.42,-1,-.12],aim_)))),axle=cross(aim_,down),a=phase*(phase<0?1.12:.9)
+   let rest=[slim?.25:.4,-.43,slim?-.74:-.72],back=[slim?.26:.42,-.16,-.62],Ur=unit([slim?-.16:-.2,.86,-.5]),Fr=unit(sub([-.3,-.35,-1],mul(Ur,dot([-.3,-.35,-1],Ur))))
+   let Us=turnAbout(aim_,axle,a),Fs=turnAbout(down,axle,a),k=active,from=qBasis(Ur,Fr,cross(Ur,Fr)),to=qBasis(Us,Fs,cross(Us,Fs)),q=slerp(from,to,k)
+   U=qRot(q,X);F=qRot(q,Y);at=blend(rest,phase<0?blend(hit,back,-phase):add(hit,[-.12*phase,-.3*phase,.05]),k)
+   if(s.thrust){
+    // Couched low along the forearm, then driven at the crosshair.
+    let low=[slim?.2:.32,-.36,-.6],pull=[slim?.24:.36,-.32,-.3],stab=[slim?.1:.16,-.24,-1],Ut=p=>unit(sub([0,0,-(1.2+s.reach)],p)),p=phase<0?blend(stab,pull,-phase):add(stab,[0,-.04*phase,-.1*phase]);at=blend(low,p,k);U=blend(unit(sub([slim?.02:.05,.12,-(1+s.reach)],low)),Ut(p),k);U=unit(U);F=unit(sub([0,-1,0],mul(U,-U[1])))
+   }
+  }else if(!bulky){
+   // A stone in the fist: drawn back past the ear and driven straight ahead.
+   let rest=[slim?.22:.36,-.34,-.78],back=[slim?.24:.4,-.14,-.6],hit=[.05,-.1,-1.02],k=active
+   at=blend(rest,phase<0?blend(hit,back,-phase):add(hit,[-.05*phase,-.12*phase,0]),k);U=unit([-.1,1,-.15-.5*phase*k]);F=unit(sub([-.1,-.1,-1],mul(U,dot([-.1,-.1,-1],U))))
+  }else{
+   // Too big for one hand: carried in front, heaved up and brought down.
+   let d=1.25+min(1.3,heldSize*.55),k=active;at=blend([0,-.62-min(.4,heldSize*.18),-d],phase<0?[0,-.35*(1+phase)+.3*-phase,-d+.25*-phase]:[0,-.35-.3*phase,-d-.35],k)
+   U=unit([1,.1,-.08]);let a=-.9*(phase<0?phase:phase*.6)*k;F=unit([0,-sin(a+.3),-cos(a+.3)]);F=unit(sub(F,mul(U,dot(F,U))))
+  }
+  // The arm lags a little behind the eyes, bobs with the steps, and comes up from below when something new is taken.
+  let step=min(1,sim.me.speed/5)*(sim.me.ground?1:.2)*(1-active)*(set.shake?1:.35),w=time*8.6
+  at=add(at,[sway[0]+cos(w*.5)*.014*step,sway[1]-abs(sin(w*.5))*.02*step-(1-ease(0,1,raise))*.5+sin(time*1.6)*.004,0])
+  let u=s.u,f=unit(sub(s.dir,mul(u,dot(s.dir,u)))),A=qBasis(U,F,cross(U,F)),B=qBasis(u,f,cross(u,f)),cq=[cam.q.x,cam.q.y,cam.q.z,cam.q.w]
+  let Qw=qMul(cq,qMul(A,qInv(B))),grip=add(cam.eye,qRot(cq,at)),elbow=slim?[.42,-1,.1]:[.72,-.95,.05],z=unit(sub(elbow,at)),x=wand?unit(sub(U,mul(z,dot(U,z)))):unit(sub(X,mul(z,dot(X,z))))
+  // Fingers close around the handle; round a stone the palm sits behind it.
+  let palm=wand?at:add(at,mul(z,min(.12,heldSize*.7)))
+  return {q:Qw,p:sub(grip,qRot(Qw,sim.hand.grip)),bulky,arm:{p:add(cam.eye,qRot(cq,palm)),q:qMul(cq,qBasis(x,cross(z,x),z))}}
+ }
+ function followLook(dt){
+  let l=[sim.me.yaw,sim.me.pitch];if(lastLook&&dt){let k=min(1,dt*9);sway=[sway[0]*(1-k)-clip((l[0]-lastLook[0])/dt,-6,6)*.0016,sway[1]*(1-k)-clip((l[1]-lastLook[1])/dt,-6,6)*.0014]}
+  lastLook=l
  }
 
+ // ---- a few birds that wheel over green land by day
+ const birds=Array.from({length:7},(_,i)=>{
+  let g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute([0,0,-.35, 0,0,.3, -.9,.1,.05, 0,0,-.35, .9,.1,.05, 0,0,.3],3))
+  let m=new T.Mesh(g,new T.MeshBasicMaterial({color:0x2b3a4a,side:T.DoubleSide}));m.frustumCulled=false;scene.add(m);return m})
+ let nest=[0,0],nestAt=-99
+ function flock(){
+  let me=sim.me.p,b=sim.land.biome(me[0],me[2]),show=(b===0||b===3)&&sim.daylight()>.35&&me[1]<150
+  if(time-nestAt>50||hypot(me[0]-nest[0],me[2]-nest[1])>170){nestAt=time;nest=[me[0]+(Math.random()-.5)*70,me[2]-20-Math.random()*50]}
+  birds.forEach((m,i)=>{
+   m.visible=show;if(!show)return
+   let a=time*(.21+i*.008)+i*.36,r=24+i*2.6+sin(time*.3+i)*4,y=max(0,sim.land.height(nest[0],nest[1]))+19+i*.9+sin(time*.5+i*2)*2,flap=sin(time*(8+i*.4)+i)*.42*(sin(time*.35+i)>-.2?1:.15),p=m.geometry.attributes.position
+   p.setY(2,.05+flap);p.setY(4,.05+flap);p.needsUpdate=true
+   m.position.set(nest[0]+cos(a)*r-base_[0],y,nest[1]+sin(a)*r-base_[2]);m.rotation.set(0,-a-PI,.25);m.scale.setScalar(.62)
+  })
+ }
  // ---- fire, beams, jets and lamps
  const lamps=[0,1,2].map(()=>{let l=new T.PointLight(0xff9a3c,0,9,1.6);scene.add(l);return l})
  const boltGeo=kit.ball(.07,8,6),boltMat=new T.MeshBasicMaterial({color:0xff7a66}),boltPool=Array.from({length:14},()=>{let m=new T.Mesh(boltGeo,boltMat);m.visible=false;scene.add(m);return m})
@@ -9986,6 +10209,9 @@ function sceneView(canvas,options={}){
   if(kind==='steam'&&set.dust&&Math.random()<.3)fx.smoke(p,.15,0xffffff,.3)
   if((kind==='smelt'||kind==='coat'||kind==='grow')&&set.muzzle)fx.hit(p,0xffe27a,.5)
   if(kind==='kill'&&set.muzzle)fx.scraps(p,14,o.mob==='slime'?[0x5aa8ff,0x9accff]:[0xd8483a,0x22303c],3,.06)
+  if(kind==='shed'&&set.muzzle)for(let i=0;i<(o.few?1:4);i++)fx.scraps([p[0]+(Math.random()-.5)*2,p[1]-.3,p[2]+(Math.random()-.5)*2],o.few?5:12,[0x7fbf3f,0x4f9a45,0xa8d050],1.1,.07)
+  if(kind==='run'&&set.dust)fx.dust(p,0xc0a47c,3,.16)
+  if(kind==='splash')for(let i=0;i<6;i++)fx.smoke(add(p,[(Math.random()-.5)*.8,0,(Math.random()-.5)*.8]),.16,0xe8fbff,.5)
   if(kind==='leaf'&&set.muzzle)fx.scraps(p,26,[0x7fbf3f,0x4f9a45,0xa8d050],2.4,.09)
   if(kind==='join'&&set.muzzle){fx.hit(p,0x5ee6e0,.4);fx.scraps(p,8,[0x5ee6e0,0xffffff],1.6,.025)}
   if((kind==='land'||kind==='snap')&&set.dust)for(let i=0;i<5;i++)fx.dust(p,0xb89a70,5,.5)
@@ -9999,6 +10225,8 @@ function sceneView(canvas,options={}){
   camera.aspect=W/H;camera.fov=cam.fov;camera.updateProjectionMatrix()
   camera.position.set(cam.eye[0]-base_[0],cam.eye[1],cam.eye[2]-base_[2]);camera.quaternion.setFromEuler(new T.Euler(cam.pitch,-cam.yaw,cam.roll||0,'YXZ'));cam.q=camera.quaternion
   let todo=tilesAround(info.budget||1)
+  for(let s of puffs){let [r,a]=s.userData;s.position.x=cos(a+time*.0035)*r;s.position.z=sin(a+time*.0035)*r}
+  flock(dt)
   far.position.set(camera.position.x,0,camera.position.z);sky.position.copy(camera.position)
   water.position.set(camera.position.x,0,camera.position.z);waterU.time.value=time;wind.value=time
   let snap=52/ (set.quality==='low'?1024:2048)*8,sx=round(camera.position.x/snap)*snap,sz=round(camera.position.z/snap)*snap
@@ -10020,11 +10248,11 @@ function sceneView(canvas,options={}){
   effects(dt)
   let b=sim.hand.b
   if(heldFor!==b||b&&heldRev!==(b.rev||0)){heldRev=b?.rev||0;if(heldMesh){scene.remove(heldMesh);heldMesh.geometry.dispose()}heldMesh=b?meshOf(b):null;if(heldMesh)heldMesh.frustumCulled=false;heldFor=b}
-  glove.visible=false
+  glove.visible=false;followLook(dt)
   if(b&&heldMesh){
    heldMesh.visible=info.play!==false
    if(info.ghost){heldMesh.material=ghostMat;heldMesh.castShadow=false;setPose(heldMesh,info.ghost.p,info.ghost.q)}
-   else{let h=heldPose(cam);heldMesh.material=solidMat;heldMesh.castShadow=!h.bulky;setPose(heldMesh,h.p,h.q);glove.visible=info.play!==false&&!h.bulky;glove.position.set(h.grip[0]-base_[0],h.grip[1],h.grip[2]-base_[2]);glove.quaternion.copy(camera.quaternion)}
+   else{let h=heldPose(cam,dt);heldMesh.material=solidMat;heldMesh.castShadow=!h.bulky;setPose(heldMesh,h.p,h.q);glove.visible=info.play!==false&&!h.bulky;setPose(glove,h.arm.p,h.arm.q)}
   }
   spot.visible=!!info.ghost?.h
   if(spot.visible){let n=info.ghost.n;spot.position.set(info.ghost.point[0]-base_[0],info.ghost.point[1],info.ghost.point[2]-base_[2]);spot.quaternion.set(...(()=>{let x=perp(n);return qBasis(x,cross(n,x),n)})())}
@@ -10038,7 +10266,7 @@ function sceneView(canvas,options={}){
 
 // Sandbox controls and screens: a transparent 2D layer over the picture from scene.js.
 // host: {view,audio,touch,dpr,load():saved,save(pack),canvas,picture(name),bench(),old(),wipe()}
-const playDefault={quality:'auto',shadow:1,grass:1,dust:1,muzzle:1,explosion:1,shake:1,bgm:1,sfx:1,hint:1,flipX:0,flipY:0}
+const playDefault={quality:'auto',shadow:1,grass:1,dust:1,muzzle:1,explosion:1,shake:1,bgm:1,sfx:1,hint:1,flipX:0,flipY:0,speed:1}
 const playLight={quality:'low',shadow:0,grass:0,dust:0,muzzle:0,explosion:0,shake:0}
 function play(canvas,host,R){
  const c=canvas.getContext('2d'),view=host.view||{draw(){return 0},resize(){},settings(){},event(){},attach(){}},audio=host.audio
@@ -10057,7 +10285,7 @@ function play(canvas,host,R){
   ['stone','足もとの石に照準を合わせて「持つ」','まず、石を拾ってみよう'],
   ['chip','石を持ったまま、別の大きな石を「振る」で叩く','石を割って、刃になる薄い破片を作ろう'],
   ['axe','枝の先に照準を合わせ「くっつける」→位置を見て決定','枝の先に石を付けると石斧になる'],
-  ['grip','いったん置いて、石斧の柄の端を「持つ」','柄の端を持つほど、威力が上がる'],
+  ['grip','石斧を「持つ」と、自動で柄の端を握る。「持ち替え」で変えられる','できた石斧を持ってみよう'],
   ['tree','木の幹を石斧で叩く。黄色い輪が切れる場所','木を切り倒そう'],
   ['plank','倒した木で「切る向き」を縦にして叩く','丸太を縦に割ると、板になる'],
   ['fix','板を持って「くっつける」→ 地面に照準で固定','地面に固定して、壁や柱を立てよう'],
@@ -10077,7 +10305,7 @@ function play(canvas,host,R){
  const hint=()=>hints.find(h=>!sim.done[h[0]])
  function event(kind,o){
   view.event(kind,o)
-  const s={hit:o?.m===0?'chop':'clink',thud:'thump',split:'crack',leaf:'rustle',swing:'swing',join:'pop',detach:'pop',grab:'pop',put:'thump',throw:'swing',undo:'click',land:'thump',snap:'crack',worn:'crack',built:'pop',book:'loot',ignite:'ignite',explode:'blast',steam:o&&Math.random()<.2?'fizz':'',spark:'spark',forge:'forge',beam:'beam',hop:'hop',fuse:'fuse',eat:'eat',hurt:'hurt',switch:'switch',smelt:'loot',coat:'pop',grow:'loot',sit:'pop',kill:'loot',respawn:'win'}[kind]
+  const s={hit:o?.m===0?'chop':'clink',thud:'thump',split:'crack',leaf:'rustle',shed:'rustle',creak:'creak',swing:'swing',join:'pop',detach:'pop',grab:'pop',put:'thump',throw:'swing',undo:'click',land:'thump',snap:'crack',worn:'crack',built:'pop',book:'loot',ignite:'ignite',explode:'blast',steam:o&&Math.random()<.2?'fizz':'',spark:'spark',forge:'forge',beam:'beam',hop:'hop',fuse:'fuse',eat:'eat',hurt:'hurt',switch:'switch',smelt:'loot',coat:'pop',grow:'loot',sit:'pop',pocket:'pop',home:'loot',kill:'loot',respawn:'win'}[kind]
   let away=o?.p&&sim?norm(sub(o.p,sim.me.p)):0
   if(away>40&&kind!=='explode')return
   if(s)audio?.play(s)
@@ -10162,6 +10390,7 @@ function play(canvas,host,R){
    seat:()=>{path([[-6,-9],[-6,3],[6,3],[6,9]]);path([[-6,3],[-6,9]])},
    eat:()=>{arc(0,2,7,0,7);path([[0,-5],[3,-10]])},
    flip:()=>{arc(0,3,8,PI,0);head(9,3,H_);path([[-9,9],[9,9]])},
+   map:()=>{path([[-9,-7],[-3,-9],[3,-6],[9,-8],[9,7],[3,9],[-3,6],[-9,8]],1);path([[-3,-9],[-3,6]]);path([[3,-6],[3,9]])},
    book:()=>{path([[-9,-8],[9,-8],[9,8],[-9,8]],1);path([[-5,-3],[2,-3],[2,3],[-5,3]],1);path([[5,-3],[5,3]])}
   }
   d[name]?.();c.restore()
@@ -10183,6 +10412,54 @@ function play(canvas,host,R){
   let t=m.name+' '+(far<1000?round(far)+'m':(far/1000).toFixed(1)+'km')+(m.h-me.p[1]>25?' 上空':''),w=measureText(t,11.5)+38,a=Math.atan2(m.x-me.p[0],-(m.z-me.p[2]))-me.yaw,x=inL+10,y=T+62
   rect(x,y,w,24,'#0d2436b8',12);c.save();c.translate(x+15,y+12);c.rotate(a);c.fillStyle='#8fd8ff';c.beginPath();c.moveTo(0,-7);c.lineTo(5,5);c.lineTo(0,2.5);c.lineTo(-5,5);c.fill();c.restore();label(t,x+27,y+12,11.5,'#cfeaff');return 30
  }
+ // A small flat-shaded picture of a thing, for the pouch and the blueprints.
+ const thumbs=new WeakMap()
+ function thumb(s,x,y,w){
+  if(!host.canvas)return
+  let cv=thumbs.get(s)
+  if(!cv){
+   cv=host.canvas(96,96);thumbs.set(s,cv);let g=cv.getContext('2d'),b=unpackBody(structuredClone(s)),view_=qMul(qAxis(X,.45),qAxis(Y,.7)),polys=[],lo=[1e9,1e9],hi=[-1e9,-1e9]
+   let ax=longAxis(b.pieces.reduce((a,q)=>longAxis(q.f).size>longAxis(a.f).size?q:a,b.pieces[0]).f),tilt=ax.long?(()=>{let d=unit([.62,.78,0]),c=cross(ax.axis,d),k=norm(c),a=Math.atan2(k,dot(ax.axis,d));return k>1e-4?qAxis(mul(c,1/k),a):qId})():view_
+   if(ax.long)tilt=qMul(qAxis(unit([.62,.78,0]),.6),tilt)
+   for(let q of b.pieces)for(let {p,k} of q.f){let n=qRot(tilt,faceOut(p));if(n[2]<=0)continue;let v=p.map(a=>qRot(tilt,a));v.forEach(a=>{for(let i of [0,1]){lo[i]=min(lo[i],a[i]);hi[i]=max(hi[i],a[i])}});polys.push([mean(v)[2],v,n,isDev(q.m)?0x7f93a6:(k?matterList[q.m].core:matterList[q.m].skin)[1],q.m])}
+   polys.sort((a,b)=>a[0]-b[0]);let size=max(hi[0]-lo[0],hi[1]-lo[1],.01),k=84/size,base={0:[.72,.52,.4],1:[.75,.78,.82]}
+   for(let [,v,n,hex,m] of polys){
+    let l=.55+.5*max(0,n[0]*-.35+n[1]*.7+n[2]*.55),t=base[m]||[1,1,1],c3=[hex>>16&255,hex>>8&255,hex&255].map((u,i)=>round(min(255,u*l*t[i])))
+    g.fillStyle=g.strokeStyle='rgb('+c3+')';g.lineWidth=.8;g.beginPath();v.forEach((a,i)=>{let X_=48+(a[0]-(lo[0]+hi[0])/2)*k,Y_=48-(a[1]-(lo[1]+hi[1])/2)*k;i?g.lineTo(X_,Y_):g.moveTo(X_,Y_)});g.closePath();g.fill();g.stroke()
+   }
+  }
+  c.drawImage(cv,x,y,w,w)
+ }
+ function slots(L,Rt,D){
+  let n=4,w=compact()?40:42,g=5,x=compact()?(L+150+Rt-160)/2-(n*(w+g)-g)/2:L+10,y=compact()?D-w-8:D-172-w
+  sim.pouch.forEach((s,i)=>{let X=x+i*(w+g);rect(X,y,w,w,s?'#17384ee8':'#0d243699',10,s?'#ffffff44':'#ffffff1c');if(s)thumb(s.s,X+3,y+3,w-6);else label('＋',X+w/2,y+w/2,15,'#ffffff44','center');if(!host.touch)label(i+1,X+7,y+8,9.5,muted);hit.push({t:'腰袋'+(i+1),x:X,y,w,h:w,fn:()=>sim.pocket(i)})})
+ }
+ // Points at the thing the current hint talks about.
+ let goal=null,goalAt=0
+ function seek(){
+  let k=hint()?.[0];if(!k||!set.hint)return null
+  let hb=sim.hand.b,has=(b,m)=>b.pieces.some(q=>q.m===m),one=(b,m)=>b.pieces.length===1&&b.pieces[0].m===m&&!b.pieces[0].r,test={
+   stone:b=>one(b,1)&&b.mass<9,chip:b=>one(b,1)&&(!hb||has(hb,1)?b.mass>9:b.mass<9),
+   axe:b=>hb&&has(hb,0)&&!has(hb,1)?one(b,1)&&b.mass<9:hb?one(b,0)&&b.mass<4:one(b,1)&&b.mass<6,
+   grip:b=>!b.fixed&&has(b,0)&&has(b,1),tree:b=>b.fixed&&has(b,LEAF),plank:b=>!b.fixed&&has(b,0)&&b.mass>12&&!hb?.pieces.every(q=>q.m===0),
+   fire:b=>hb&&has(hb,3)?one(b,HAY)||false:one(b,3)&&b.mass<30,iron:b=>one(b,2),forge:b=>has(b,4)&&b.pieces.some(q=>q.T>650),eat:b=>one(b,FRUIT)
+  }[k];if(!test)return null
+  let best=null,far=60
+  let look_=b=>{let d=norm(sub(b.p,sim.me.p));if(d<far&&b!==hb&&!b.mob&&test(b)){far=d;best=b}}
+  for(let b of sim.bodies.values())look_(b);for(let c_ of sim.chunks.values())c_.wild.forEach(look_)
+  return best
+ }
+ function pointer(){
+  if(time>goalAt){goalAt=time+.4;goal=seek()}
+  if(!goal)return
+  let b=goal,p=add(b.p,[0,b.fixed&&b.pieces.length>3?-max(0,b.p[1]-sim.land.height(b.p[0],b.p[2])-1.3):.18+longAxis(b.pieces[0].f).size*.3,0]),[u,v,z]=project(p),d=norm(sub(b.p,sim.me.p)),t=sin(time*5)*4
+  if(sim.aim()?.b===b)return
+  if(z<.1||u<30||u>W-30||v<(tall()?205:70)||v>H-40||!tall()&&u<330&&v<165){
+   let a=Math.atan2(p[0]-sim.me.p[0],-(p[2]-sim.me.p[2]))-sim.me.yaw;a=Math.atan2(sin(a),cos(a));let r=min(W,H)*.24,X_=W/2+sin(a)*r,Y_=H/2-cos(a)*r
+   c.save();c.translate(X_,Y_);c.rotate(a);c.fillStyle='#ffc56ccc';c.beginPath();c.moveTo(0,-11-t*.5);c.lineTo(9,6);c.lineTo(0,2);c.lineTo(-9,6);c.fill();c.restore();return
+  }
+  let y=v-16+t;c.fillStyle='#0a1c2c88';c.beginPath();c.moveTo(u,y+3);c.lineTo(u-10,y-13);c.lineTo(u+10,y-13);c.fill();c.fillStyle=gold;c.beginPath();c.moveTo(u,y);c.lineTo(u-8,y-13);c.lineTo(u+8,y-13);c.fill();if(d>4)label(round(d)+' m',u,y-22,11,gold,'center')
+ }
  function stick(L,D){
   if(!host.touch)return
   let j=[...touches.values()].find(v=>v.type==='joy'),run=j&&hypot(j.dx,j.dy)>.97
@@ -10193,6 +10470,7 @@ function play(canvas,host,R){
   let me=sim.me,r=me.ride,g=sim.gear.gauge(r.b),h=max(0,me.p[1]-max(0,sim.land.height(me.p[0],me.p[2]))),X=Rt-58,Y=D-64,y=T+66+way(Rt,T)
   let rows=[['速さ',round(me.speed*3.6)+' km/h'],['高さ',round(h)+' m']];if(g.cap)rows.push(['電気',round(g.e/g.cap*100)+'%']);if(g.rockets)rows.push(['燃料',sim.rules.creative?'∞':round(g.fuel)+' 秒']);if(g.engines)rows.push(['エンジン',round(g.heat||sim.land.warmth(me.p[0],me.p[2]))+'℃'])
   rect(L+10,y,136,14+rows.length*19,'#0d2436c8',13);rows.forEach(([a,b],i)=>{label(a,L+22,y+17+i*19,11.5,muted);label(b,L+134,y+17+i*19,13,paper,'right')})
+  let bad=me.speed<1.5&&sim.gear.trouble(r.b);if(bad){let ww=min(W-L-(W-Rt)-24,320),l=wrap(bad,ww-24,12.5),y_=H/2-90;rect(W/2-ww/2,y_,ww,16+l.length*18,'#3a1f1ae8',13,'#ffb08a55');l.forEach((t,i)=>label(t,W/2,y_+17+i*18,12.5,'#ffd9b0','center',ww-16))}
   if(h>8&&me.speed>4&&!g.rockets)doneStep('fly');if(me.p[1]>1200&&!sim.done.space){doneStep('space');say('宇宙に到達しました！')}
   if(g.cap&&me.speed>2)doneStep('power')
   knob('上昇','jump',X,Y,38,'jump',!!keys.jump);knob('降りる','close',X-78,Y+12,28,()=>sim.leave());knob('起こす','flip',X,Y-80,27,()=>sim.upright())
@@ -10203,23 +10481,24 @@ function play(canvas,host,R){
  const nameOf=b=>{
   let v=recipe(b),l=Object.keys(v).sort((a,b_)=>v[b_]*matterList[b_].rho-v[a]*matterList[a].rho).filter(m=>+m!==LEAF||b.pieces.length===1),tree=b.pieces.some(q=>q.m===LEAF)&&b.pieces.length>1
   if(b.mob==='drone')return '古代ドローン';if(b.mob==='robot')return '古代ロボット';if(b.fumarole)return '噴気孔（熱源）'
+  if(b===sim.hand.b){let n=toolName(b,sim.hand.stats);if(n)return n}
   return tree?(b.fixed?'生えている木':'倒れた木'):(l.length>3?l.slice(0,2).map(m=>matterList[m].name).join('＋')+' ほか':l.map(m=>matterList[m].name).join('＋'))+(b.pieces.length>1?'（'+b.pieces.length+'部品）':'')
  }
  function hud(ghost,plan){
   let L=inL,T=inT,Rt=right(),D=base(),me=sim.me,b=sim.hand.b,m=sim.mode,h=sim.aim(),land=sim.land,x=me.p[0],z=me.p[2]
   // place, warmth and the way home
-  let away=hypot(x,z),text=land.biomeNames[land.biome(x,z)]+'  '+land.warmth(x,z)+'℃',w=measureText(text,12.5)+(away>25?104:24)
-  rect(L+10,T+10,w,30,'#0d2436cc',15);label(text,L+22,T+25,12.5)
+  let hm=sim.home(),hx=x-hm[0],hz=z-hm[1],away=hypot(hx,hz),text=land.biomeNames[land.biome(x,z)]+'  '+land.warmth(x,z)+'℃',w=measureText(text,12.5)+(away>25?104:24)
+  w+=20;rect(L+10,T+10,w,30,'#0d2436cc',15);label(text,L+22,T+25,12.5);{let k=sim.daylight(),X_=L+(away>25?w-82:w-6),Y_=T+25;if(k>.4){disc(X_,Y_,5,gold);c.strokeStyle=gold;c.lineWidth=1.6;for(let i=0;i<8;i++){let a=i*PI/4;c.beginPath();c.moveTo(X_+cos(a)*7,Y_+sin(a)*7);c.lineTo(X_+cos(a)*9,Y_+sin(a)*9);c.stroke()}}else{disc(X_,Y_,6.5,'#cfe0f5');disc(X_+3,Y_-2.5,5.5,'#0d2436')}}
   if(away>25){
-   let a=Math.atan2(-x,z)-me.yaw,X=L+w-62
+   let a=Math.atan2(-hx,hz)-me.yaw,X=L+w-62
    c.save();c.translate(X,T+25);c.rotate(a);c.fillStyle=gold;c.beginPath();c.moveTo(0,-8);c.lineTo(5.5,6);c.lineTo(0,3);c.lineTo(-5.5,6);c.fill();c.restore();label((away<1000?round(away)+' m':(away/1000).toFixed(1)+' km'),X+13,T+25,11.5,gold)
   }
   // health
-  if(!sim.rules.creative){let ww=min(150,Rt-L-190);rect(L+10,T+44,ww,12,'#0d2436cc',6);rect(L+11,T+45,max(8,(ww-2)*me.hp/100),10,me.hp<35?red:mint,5)}
+  if(!sim.rules.creative){let ww=min(130,Rt-L-190);rect(L+10,T+44,ww,12,'#0d2436cc',6);rect(L+11,T+45,max(8,(ww-2)*me.hp/100),10,me.hp<35?red:mint,5)}
   else label('クリエイティブ',L+14,T+51,11,gold)
-  knob('メニュー','menu',Rt-32,T+32,23,()=>open_('pause'));knob('設計図','book',Rt-84,T+32,23,()=>open_('book'))
+  knob('メニュー','menu',Rt-32,T+32,23,()=>open_('pause'));knob('地図','map',Rt-84,T+32,23,()=>open_('map'));knob('設計図','book',Rt-136,T+32,23,()=>open_('book'))
   if(me.ride)return drive(L,T,Rt,D)
-  if(sim.rules.creative)knob('素材','grab',Rt-136,T+32,23,()=>open_('stock'));else if(sim.history())knob('1手戻す','undo',Rt-136,T+32,23,()=>sim.undo())
+  if(sim.rules.creative)knob('素材','grab',Rt-32,T+86,23,()=>open_('stock'));else if(sim.history())knob('1手戻す','undo',Rt-32,T+86,23,()=>sim.undo())
   let y=T+64+way(Rt,T),step=set.hint&&hint()
   if(step){
    let ww=min(compact()?300:330,Rt-L-20),lines=wrap(step[1],ww-26,12.5)
@@ -10227,10 +10506,11 @@ function play(canvas,host,R){
   }
   if(b&&!m.join){
    let s=sim.hand.stats,ww=min(260,Rt-L-20),off=norm(sub(O,sim.hand.grip))
-   rect(L+10,y,ww,42,'#0d2436c0',13);label(nameOf(b)+'  '+kg(b.mass),L+22,y+13,12,paper,'left',ww-24)
-   label('威力 '+round(s.power)+'　1振り '+s.time.toFixed(1)+'秒　'+(b.pieces[0].T>50||b.pieces[0].fu?round(max(...b.pieces.map(q=>q.T||0)))+'℃':'重心まで '+round(off*100)+'cm'),L+22,y+30,11,mint,'left',ww-24)
-   let q=b.pieces[s.piece],k=(q.w||0)/wearLimit(q);if(k>.5)rect(L+ww-46,y+9,44*(1-k),6,k>.8?red:gold,3)
+   rect(L+10,y,ww,42,'#0d2436c0',13);if(b.pieces.length>1||sim.hand.stats.handle>=0)btn('持ち替え',L+ww-56,y+6,60,30,()=>sim.regrip(),false,11);label(nameOf(b)+'  '+kg(b.mass),L+22,y+13,12,paper,'left',ww-84)
+   label('威力 '+round(s.power)+'　1振り '+s.time.toFixed(1)+'秒　'+(b.pieces[0].T>50||b.pieces[0].fu?round(max(...b.pieces.map(q=>q.T||0)))+'℃':'重心まで '+round(off*100)+'cm'),L+22,y+30,11,mint,'left',ww-84)
+   let q=b.pieces[s.piece],k=(q.w||0)/wearLimit(q);if(k>.5)rect(L+22,y+38,(ww-90)*(1-k),3,k>.8?red:gold,1.5)
   }
+  pointer();slots(L,Rt,D)
   // crosshair and what it points at
   let cx=W/2,cy=H/2
   ringAt(cx,cy,9,h?.b?'#ffc56c':'#ffffffaa',2);disc(cx,cy,1.8,'#fff')
@@ -10272,6 +10552,7 @@ function play(canvas,host,R){
    let t=(host.locked?.()?'':'クリックで操作開始 ・ ')+'WASD 移動 ・ Shift 走る ・ 左クリック 持つ／振る／決定 ・ 右クリック 置く ・ E くっつける ・ R T G 回す ・ C 切る向き ・ X 切り離す ・ F 乗る・設定 ・ Z 戻す',ww=min(W-280,measureText(t,12)+28)
    rect(L+10,D-42,ww,30,'#0d2436b8',15);label(t,L+24,D-27,12,paper,'left',ww-28)
   }
+  if(me.hp<30&&!sim.rules.creative){let g=c.createRadialGradient(W/2,H/2,min(W,H)*.4,W/2,H/2,max(W,H)*.7);g.addColorStop(0,'#c8202000');g.addColorStop(1,'rgba(200,32,32,'+(.22+.12*sin(time*5)).toFixed(2)+')');c.fillStyle=g;c.fillRect(0,0,W,H)}
   if(sim.time()-me.hurt<.5){let g=c.createRadialGradient(W/2,H/2,min(W,H)*.35,W/2,H/2,max(W,H)*.7);g.addColorStop(0,'#ff3c2800');g.addColorStop(1,'rgba(255,60,40,'+(.55*(1-(sim.time()-me.hurt)*2)).toFixed(2)+')');c.fillStyle=g;c.fillRect(0,0,W,H)}
   if(me.wet){c.fillStyle='#1d8fa833';c.fillRect(0,0,W,H)}
  }
@@ -10281,18 +10562,18 @@ function play(canvas,host,R){
  function card(w,h){c.fillStyle='#06162480';c.fillRect(0,0,W,H);w=min(right()-inL-20,w);h=min(base()-inT-16,h);let x=(inL+right()-w)/2,y=(inT+base()-h)/2;rect(x,y,w,h,'#0f2638f8',20,'#ffffff22');return [x,y,w,h]}
  function list(items,x,y,w,h,cols){let rows=Math.ceil(items.length/cols),r=min(54,h/rows),cw=(w-(cols-1)*8)/cols;items.forEach(([t,fn,on],i)=>btn(t,x+(i%cols)*(cw+8),y+floor(i/cols)*r,cw,r-7,fn,on,13.5))}
  function pause(){
-  let cols=H<560?2:1,[x,y,w,h]=card(cols>1?560:400,cols>1?330:540)
+  let cols=H<560?2:1,[x,y,w,h]=card(cols>1?560:400,cols>1?330:580)
   label('メニュー',x+18,y+28,19);label(saveFail?'この端末では保存できません':'自動で保存されます',x+18,y+54,12,saveFail?red:muted)
-  list([['ゲームに戻る',()=>open_(''),true],[sim.rules.creative?'通常モードにする':'クリエイティブモードにする',()=>{sim.rules.creative=!sim.rules.creative;sim.me.hp=100;say(sim.rules.creative?'ダメージなし、素材と設計図が無料、ジャンプ長押しで上昇':'通常モードに戻りました');open_('')},sim.rules.creative],[sim.rules.peace?'敵：出ない':'敵：出る',()=>{sim.rules.peace=!sim.rules.peace}],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['拠点（風車）へ帰る',()=>{sim.warp([0,sim.land.height(0,0)+.1,0]);wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
+  list([['ゲームに戻る',()=>open_(''),true],[sim.rules.creative?'通常モードにする':'クリエイティブモードにする',()=>{sim.rules.creative=!sim.rules.creative;sim.me.hp=100;say(sim.rules.creative?'ダメージなし、素材と設計図が無料、ジャンプ長押しで上昇':'通常モードに戻りました');open_('')},sim.rules.creative],[sim.rules.peace?'敵：出ない':'敵：出る',()=>{sim.rules.peace=!sim.rules.peace}],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['地図',()=>open_('map')],['復活地点へ帰る',()=>{sim.warp(sim.homeSpot());wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
  }
  function settings(){
   let [x,y,w,h]=card(420,540),X=x+14,b=w-28,step=(h-52)/10.2
   label('設定',x+18,y+26,19);label('重いと感じたら切ってください',x+w-16,y+27,11,muted,'right',w-100)
   const t=(name,key)=>[name+'　'+(set[key]?'ON':'OFF'),()=>applySettings({[key]:set[key]?0:1}),!!set[key]]
-  list([t('爆発','explosion'),t('火・火花・噴射','muzzle'),t('砂ぼこり・煙','dust'),t('画面揺れ','shake'),t('影','shadow'),t('草と花','grass'),t('ヒント','hint'),t('BGM','bgm'),t('効果音','sfx'),t('視点の左右反転','flipX'),t('視点の上下反転','flipY')],X,y+48,b,step*6,2)
+  list([t('爆発','explosion'),t('火・火花・噴射','muzzle'),t('砂ぼこり・煙','dust'),t('画面揺れ','shake'),t('影','shadow'),t('草と花','grass'),t('ヒント','hint'),t('BGM','bgm'),t('効果音','sfx'),t('視点の左右反転','flipX'),t('視点の上下反転','flipY'),['視点の速さ　'+({.6:'遅い',1:'普通',1.6:'速い'}[set.speed]||'普通'),()=>applySettings({speed:set.speed===1?1.6:set.speed===1.6?.6:1})]],X,y+48,b,step*6,2)
   label('画質（解像度）',X+4,y+48+step*6+8,12,muted)
   list([['自動','auto'],['高','high'],['軽い','low']].map(([n,v])=>[n,()=>applySettings({quality:v}),set.quality===v]),X,y+48+step*6+20,b,step,3)
-  list([['軽量モード',()=>applySettings(playLight)],['すべてON',()=>applySettings({...playDefault,flipX:set.flipX,flipY:set.flipY})]],X,y+48+step*7+24,b,step,2)
+  list([['軽量モード',()=>applySettings(playLight)],['すべてON',()=>applySettings({...playDefault,flipX:set.flipX,flipY:set.flipY,speed:set.speed})]],X,y+48+step*7+24,b,step,2)
   btn('閉じる',X,y+h-step+2,b,step-10,()=>open_(back==='title'?'title':'pause'))
  }
  function help(){
@@ -10308,21 +10589,56 @@ function play(canvas,host,R){
   label((leaf+1)+' / '+all.length,x+w-18,y+28,12,muted,'right')
   btn('次のページ',x+14,y+h-48,w/2-18,38,()=>{leaf=(leaf+1)%all.length});btn('閉じる',x+w/2+4,y+h-48,w/2-18,38,()=>open_(back==='title'?'title':''),true)
  }
+ let shelf=0,samples=null
  function book(){
-  let [x,y,w,h]=card(480,560),b=sim.hand.b,have=sim.stock(),each=compact()?2:max(1,floor((h-172)/84)),pages=max(1,Math.ceil(sim.book.length/each));leaf=min(leaf,pages-1)
-  label('設計図',x+18,y+28,19);label('近く（9m以内）に落ちている素材を使って組み立てます',x+18,y+51,11.5,muted,'left',w-36)
-  btn(b?'手に持っている物を登録':'物を手に持つと登録できます',x+14,y+66,w-28,40,()=>{if(sim.register())leaf=99},!!b,14,!b)
-  sim.book.slice(leaf*each,leaf*each+each).forEach((p,i)=>{
-   let n=leaf*each+i,Y=y+116+i*84,ok=true
-   rect(x+14,Y,w-28,76,'#17344a',12)
-   label(p.name+'　'+p.parts+'部品　'+kg(p.mass),x+26,Y+17,13.5,paper,'left',w-160)
-   let X=x+26;for(let m in p.need){let g=(have[m]||0)>=p.need[m]*.999;ok=ok&&g;let t=matterList[m].name+' '+(p.need[m]*matterList[m].rho).toFixed(1)+'/'+((have[m]||0)*matterList[m].rho).toFixed(1)+'kg';label(t,X,Y+38+(X>x+w-190?0:0),11.5,g?mint:red,'left',w-60);X+=measureText(t,11.5)+12}
-   label(ok?'材料がそろっています':'必要量／近くの量',x+26,Y+58,11,ok?gold:muted)
-   btn('作る',x+w-132,Y+34,62,34,()=>{sim.build(n);if(sim.hand.b||ok)open_('')},ok,14,!ok);btn('消す',x+w-66,Y+34,44,34,()=>{sim.book.splice(n,1);save()},false,12)
+  let [x,y,w,h]=card(480,580),b=sim.hand.b,have=sim.stock(),head=compact()?92:150,each=max(1,floor((h-head-56)/84)),list=shelf?(samples||(samples=sampleBook())):sim.book,pages=max(1,Math.ceil(list.length/each));leaf=min(leaf,pages-1)
+  label('設計図',x+18,y+26,18)
+  btn('自分の設計図',x+w-246,y+10,114,32,()=>{shelf=0;leaf=0},!shelf,12.5);btn('見本',x+w-126,y+10,112,32,()=>{shelf=1;leaf=0},!!shelf,12.5)
+  label(shelf?'材料が近く（9m以内）にあれば、そのまま作れます':'近く（9m以内）に落ちている素材を使って組み立てます',x+18,y+56,11,muted,'left',w-36)
+  if(!shelf&&!compact())btn(b?'手に持っている物を登録':'物を手に持つと登録できます',x+14,y+68,w-28,38,()=>{if(sim.register(b&&nameOf(b).slice(0,14)+' '+(sim.book.length+1)))leaf=99},!!b,14,!b)
+  else if(shelf&&!compact())wrap('作ってから分解したり、部品を足したりできます。素材を集めずに試すなら、メニューからクリエイティブモードへ。',w-36,11.5).forEach((t,i)=>label(t,x+18,y+78+i*17,11.5,paper,'left',w-36))
+  list.slice(leaf*each,leaf*each+each).forEach((p,i)=>{
+   let n=leaf*each+i,Y=y+head-22+i*84,ok=true,X=x+90,free=sim.rules.creative
+   rect(x+14,Y,w-28,76,'#17344a',12);thumb(p.s,x+20,Y+8,60)
+   label(p.name+'　'+p.parts+'部品　'+kg(p.mass),X,Y+16,13.5,paper,'left',w-110)
+   if(p.note)label(p.note,X,Y+34,11,gold,'left',w-(shelf?170:240))
+   let col=[],line=0,y0=Y+(p.note?51:38);for(let m in p.need){let g=(have[m]||0)>=p.need[m]*.995,unit_=isDev(+m)?p.need[m]/solid(devShape[m]()).V:0,t=matterList[m].name+(unit_?'×'+round(unit_):' '+(p.need[m]*matterList[m].rho).toFixed(p.need[m]*matterList[m].rho<10?1:0)+'kg'),ww=measureText(t,10.5)+9;ok=ok&&g;if(X+ww>x+w-(shelf?84:140)&&line<1){X=x+90;line++}if(X+ww<x+w-14)label(t,X,y0+line*14,10.5,g||free?mint:'#ff9a88');X+=ww}
+   btn('作る',x+w-(shelf?76:132),Y+34,62,34,()=>{sim.build(shelf?p:n);if(ok)open_('')},ok,14,!ok);if(!shelf)btn('消す',x+w-66,Y+34,44,34,()=>{sim.book.splice(n,1);save()},false,12)
   })
-  if(!sim.book.length)label('まだ設計図がありません',x+w/2,y+150,13,muted,'center')
-  if(pages>1){btn('‹',x+14,y+h-50,50,38,()=>{leaf=(leaf+pages-1)%pages});btn('›',x+w-64,y+h-50,50,38,()=>{leaf=(leaf+1)%pages});btn('閉じる',x+72,y+h-50,w-144,38,()=>open_(''),true)}
-  else btn('閉じる',x+14,y+h-50,w-28,38,()=>open_(''),true)
+  if(!list.length)label('まだ設計図がありません。「見本」も使えます',x+w/2,y+head+20,13,muted,'center')
+  let by=y+h-48
+  if(compact()&&!shelf&&b)btn('手の物を登録',x+72,by,110,38,()=>{if(sim.register(b&&nameOf(b).slice(0,14)+' '+(sim.book.length+1)))leaf=99},false,12)
+  if(pages>1){btn('‹',x+14,by,50,38,()=>{leaf=(leaf+pages-1)%pages});btn('›',x+w-64,by,50,38,()=>{leaf=(leaf+1)%pages});let q=compact()&&!shelf&&b?190:72;btn('閉じる',x+q,by,w-72-q,38,()=>open_(''),true)}
+  else{let q=compact()&&!shelf&&b?190:14;btn('閉じる',x+q,by,w-14-q,38,()=>open_(''),true)}
+ }
+ // ---- map: the land around, places seen from afar, home
+ let chart=null,span=320
+ function map(){
+  let wide=W>H,cw=min(560,right()-inL-20),[x,y,w,h]=card(560,wide?600:cw+104),me=sim.me,side=wide?h-24:min(w-28,h-128),X=wide?x+12:x+(w-side)/2,Y=wide?y+12:y+44,key=[span,round(me.p[0]/40),round(me.p[2]/40)].join()
+  if(!wide)label('地図',x+18,y+24,18);else label('地図',X+side+18,y+26,18);label('一辺 '+(span*2<1000?span*2+' m':(span*2/1000).toFixed(1)+' km'),x+w-18,wide?y+52:y+25,11.5,muted,'right')
+  if(host.canvas&&(!chart||chart.key!==key)){
+   let n=72,cv=host.canvas(n,n),g=cv.getContext('2d'),d=g.createImageData(n,n),cx=round(me.p[0]/40)*40,cz=round(me.p[2]/40)*40,tones=[[134,186,84],[226,186,116],[232,240,246],[72,134,86],[122,88,82]]
+   for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+    let u=cx+(i/n-.5)*2*span,v=cz+(j/n-.5)*2*span,H_=sim.land.height(u,v),e=(sim.land.height(u-6,v-6)-H_)*.035,q=(j*n+i)*4,o=[0,0,0]
+    if(H_<0)o=[52,150,178].map(a=>a*clip(1+H_*.05,.6,1));else sim.land.climate(u,v).forEach((k,b)=>{for(let a=0;a<3;a++)o[a]+=tones[b][a]*k})
+    for(let a=0;a<3;a++)d.data[q+a]=clip(o[a]*(H_<0?1:clip(1-e,.62,1.3)),0,255);d.data[q+3]=255
+   }
+   g.putImageData(d,0,0);chart={key,cv,cx,cz}
+  }
+  c.save();c.beginPath();c.roundRect(X,Y,side,side,14);c.clip();c.imageSmoothingEnabled=true;if(chart)c.drawImage(chart.cv,X,Y,side,side);else rect(X,Y,side,side,'#3c6a4a',0)
+  let ox=chart?.cx??me.p[0],oz=chart?.cz??me.p[2],at=(u,v)=>[X+side/2+(u-ox)/span*side/2,Y+side/2+(v-oz)/span*side/2]
+  let taken=[]
+  for(let m of sim.land.landmarks(me.p[0],me.p[2]).slice().sort((a,b)=>hypot(a.x-me.p[0],a.z-me.p[2])-hypot(b.x-me.p[0],b.z-me.p[2]))){
+   if(m.kind==='space')continue
+   let [u,v]=at(m.x,m.z);if(u<X-6||u>X+side+6||v<Y-6||v>Y+side+6)continue
+   let seen=(sim.done.seen||[]).includes(m.cx+','+m.cz),col={wreck:'#ffc56c',ruin:m.guard?'#ff8a72':'#e8dcc0',factory:'#ff5a4a',sky:'#9fe4ff'}[m.kind]
+   disc(u,v,7,'#0d2436');disc(u,v,5,col);if(seen)ringAt(u,v,8.5,mint,2);let t=m.name+(seen?' ✓':''),ww=measureText(t,10.5)+10,lx=clip(u-ww/2,X+4,X+side-ww-4);if(v+26>Y+side||taken.some(q=>abs(q[0]+q[2]/2-lx-ww/2)<(q[2]+ww)/2+2&&abs(q[1]-v)<18))continue;taken.push([lx,v,ww]);rect(lx,v+9,ww,16,'#0d2436c8',8);label(t,lx+ww/2,v+17.5,10.5,paper,'center')
+  }
+  let hm=sim.home(),[u,v]=at(...hm);rect(u-6,v-3,12,9,paper,2);c.fillStyle=red;c.beginPath();c.moveTo(u-9,v-2);c.lineTo(u,v-11);c.lineTo(u+9,v-2);c.fill()
+  let [a,b]=at(me.p[0],me.p[2]);c.translate(a,b);c.rotate(me.yaw);c.fillStyle='#fff';c.strokeStyle=navy;c.lineWidth=2.5;c.beginPath();c.moveTo(0,-11);c.lineTo(8,8);c.lineTo(0,4);c.lineTo(-8,8);c.closePath();c.stroke();c.fill();c.restore()
+  let more=()=>{span=min(480,span*1.5)},less=()=>{span=max(95,span/1.5)},here=()=>{sim.settle();save()}
+  if(wide){let bx=X+side+16,bw=x+w-bx-14,by=y+h-4*42-6;btn('広く',bx,by,bw,36,more,false,13,span>=480);btn('近く',bx,by+42,bw,36,less,false,13,span<=100);btn('ここを復活地点に',bx,by+84,bw,36,here,false,12);btn('閉じる',bx,by+126,bw,36,()=>open_(''),true)}
+  else{let by=y+h-78,bw=(w-42)/3;btn('広く',x+14,by,bw,32,more,false,13,span>=480);btn('近く',x+21+bw,by,bw,32,less,false,13,span<=100);btn('ここを復活地点に',x+28+bw*2,by,bw,32,here,false,12);btn('閉じる',x+14,y+h-41,w-28,32,()=>open_(''),true)}
  }
  let shape='block',sheet=0
  function stockPage(){
@@ -10349,7 +10665,7 @@ function play(canvas,host,R){
   let w=min(290,W-60),y=base()-(compact()?112:182)
   btn(resumed?'つづきから':'はじめる',(W-w)/2,y,w,56,()=>open_(''),true,18);btn('設定',(W-w)/2,y+66,w/2-4,40,()=>{back='title';open_('settings')});btn('遊び方',W/2+4,y+66,w/2-4,40,()=>{back='title';open_('help')})
  }
- const pages={pause,settings,help,book,confirm:confirm_,stock:stockPage,title}
+ const pages={map,pause,settings,help,book,confirm:confirm_,stock:stockPage,title}
 
  function frame(dt){
   time+=dt;hit=[];shake*=exp(-dt*6)
@@ -10360,7 +10676,9 @@ function play(canvas,host,R){
    if(keys.swing&&!sim.me.ride)sim.strike()
    if(sim.me.ride&&sim.me.speed>2&&!looking&&time-lookAt>1.6){let r=sim.me.ride,l=r.b.rb?.linvel();if(l&&hypot(l.x,l.z)>2.5){let a=Math.atan2(l.x,-l.z)-sim.me.yaw;a=Math.atan2(sin(a),cos(a));if(abs(a)<2.2)sim.me.yaw+=a*min(1,dt*1.8)}}
    if(time>saveAt){save();saveAt=time+5}
-   if(sim.me.ground&&sim.me.speed>1&&!sim.me.ride){bob+=dt*sim.me.speed*1.7;if(floor(bob/PI)!==stepAt){stepAt=floor(bob/PI);audio?.play('step')}}
+   if(sim.me.ground&&sim.me.speed>1&&!sim.me.ride){bob+=dt*sim.me.speed*1.7;if(floor(bob/PI)!==stepAt){stepAt=floor(bob/PI);audio?.play('step');if(sim.me.speed>5.5)view.event('run',{p:sim.me.p})}}
+   if(sim.me.wet!==wasWet){wasWet=sim.me.wet;audio?.play('splash');view.event('splash',{p:[sim.me.p[0],.05,sim.me.p[2]]})}
+   if((chirp-=dt)<0){let day=sim.daylight(),b=sim.land.biome(sim.me.p[0],sim.me.p[2]),low=sim.me.p[1]<sim.land.height(sim.me.p[0],sim.me.p[2])+40;chirp=day>.4?1.5+Math.random()*5:.5+Math.random()*.7;if(low&&(b===0||b===3))audio?.play(day>.4?'chirp':'cricket')}
   }
   let ghost=!page&&m.join?sim.pose():null,plan=!page&&sim.hand.b&&!m.join&&!sim.me.ride&&!sim.swing()?sim.plan(sim.aim()):null
   let eye=sim.eye(),yaw=sim.me.yaw,pitch=sim.me.pitch,lift=set.shake&&!page&&!sim.me.ride?sin(bob)*.028*min(1,sim.me.speed/4):0
@@ -10373,13 +10691,13 @@ function play(canvas,host,R){
   messages=messages.filter(e=>time<e.end)
   if(messages.length&&page!=='title'){
    let t=messages.at(-1).msg,from=0,to=W;if(!page&&compact()){from=inL+150;to=right()-150}
-   let lines=wrap(t,min(330,to-from-40),13),w=max(...lines.map(l=>measureText(l,13)))+30,h=16+lines.length*18,y=page?base()-h-8:compact()?base()-h-8:H/2-120-h/2,mid=(from+to)/2
+   let lines=wrap(t,min(330,to-from-40),13),w=max(...lines.map(l=>measureText(l,13)))+30,h=16+lines.length*18,y=page?base()-h-8:compact()?base()-h-56:H/2-120-h/2,mid=(from+to)/2
    rect(mid-w/2,y,w,h,'#0b2034ee',15,'#7be6d355');lines.forEach((l,i)=>label(l,mid,y+17+i*18,13,mint,'center',w-14))
   }
  }
  // ---- input. down/move/up take visible pixels
- let battleAt=-1,lookAt=-9,looking=false
- function look(dx,dy,k){lookAt=time;sim.me.yaw+=dx*k*(set.flipX?-1:1);sim.me.pitch=clip(sim.me.pitch+dy*k*(set.flipY?-1:1),-1.45,1.45)}
+ let chirp=2,wasWet=false,battleAt=-1,lookAt=-9,looking=false
+ function look(dx,dy,k){lookAt=time;k*=set.speed||1;sim.me.yaw+=dx*k*(set.flipX?-1:1);sim.me.pitch=clip(sim.me.pitch+dy*k*(set.flipY?-1:1),-1.45,1.45)}
  function down(id,x,y){
   audio?.unlock();x/=fitK;y/=fitK
   let b=hit.slice().reverse().find(q=>x>=q.x&&x<q.x+q.w&&y>=q.y&&y<q.y+q.h)
@@ -10422,6 +10740,7 @@ function play(canvas,host,R){
   if(page==='title'){if(k==='enter')open_('');return}
   if(k==='escape')return open_(page?'':'pause')
   if(k==='b')return open_(page?'':'book')
+  if(k==='m')return open_(page?'':'map')
   if(page)return
   let m=sim.mode
   if(k==='f'){if(sim.me.ride)sim.leave();else if(!sim.sit())sim.setting()}
@@ -10431,6 +10750,8 @@ function play(canvas,host,R){
   if(k==='c')m.cut=1-m.cut
   if(k==='x')sim.detach()
   if(k==='z')sim.undo()
+  if(k>='1'&&k<='4')sim.pocket(+k-1)
+  if(k==='h')sim.regrip()
   if(m.join){if(k==='r')sim.turn('y');if(k==='t')sim.turn('x');if(k==='g')sim.turn('z');if(k==='v')m.snap=!m.snap}
  }
  resize(canvas.width,canvas.height)
