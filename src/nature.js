@@ -107,27 +107,34 @@ function nature(S){
   b.mob='slime';b.ai={t:0,fuse:0};return place(b)
  }
  const joinAll=(list,p)=>{let P=[],L=[];for(let [m,at,q] of list){let x=movePiece(makeDevice(m),q||qId,at);if(P.length)L.push({a:0,b:P.length,p:mul(at,.6)});P.push(x)}return makeBody(P,L,p,qId)}
- function spawnDrone(x,z){
+ function spawnDrone(x,z,post){
   let b=joinAll([[CORE,O],[GUN,[0,-.12,-.3],qAxis(X,-PI/2)],[BEARING,[.3,.02,0],qAxis(Z,PI/2)],[BEARING,[-.3,.02,0],qAxis(Z,-PI/2)]],[x,land.height(x,z)+6,z])
-  b.mob='drone';b.ai={t:2+Math.random()*2,a:Math.random()*6};return place(b)
+  b.mob='drone';b.post=post||{x,z};b.ai={t:2+Math.random()*2,a:Math.random()*6};return place(b)
  }
- function spawnRobot(x,z){
+ function spawnRobot(x,z,post){
   let pool=[MOTOR,GATE,BATTERY,SWITCH,LAMP],r=()=>pool[floor(Math.random()*pool.length)]
   let b=joinAll([[ROBOT,O],[LAMP,[0,.42,0]],[r(),[.34,.12,0],qAxis(Z,PI/2)],[r(),[-.34,.12,0],qAxis(Z,PI/2)],[GATE,[0,-.05,-.24],qAxis(X,PI/2)]],[x,land.height(x,z)+.9,z])
-  b.mob='robot';b.ai={t:1};return place(b)
+  b.mob='robot';b.post=post||{x,z};b.ai={t:1};return place(b)
  }
  function populate(dt){
   if((spawnClock-=dt)>0)return
   spawnClock=5+Math.random()*5
-  let list=mobs();for(let b of list)if(near(b.p,me.p)>62){remove(b)}
-  if(list.length>=7||rules.peace||me.p[1]>land.height(me.p[0],me.p[2])+60)return
+  for(let b of mobs())if(near(b.p,me.p)>62)remove(b)
+  let list=mobs()
+  if(rules.peace||me.p[1]>max(0,land.height(me.p[0],me.p[2]))+60)return
+  // Drones and robots only ever appear inside the ancient places they guard.
+  for(let site of land.landmarks(me.p[0],me.p[2])){
+   if(!site.guard||hypot(site.x-me.p[0],site.z-me.p[2])>58||list.filter(b=>b.mob===site.guard&&b.post.x===site.x&&b.post.z===site.z).length>=(site.guard==='drone'?3:2))continue
+   for(let n=0;n<8;n++){
+    let a=Math.random()*6.28,x=site.x+cos(a)*RING,z=site.z+sin(a)*RING
+    if(!chunks.has(S.ck(x,z))||land.height(x,z)<.4&&site.guard==='robot'||hypot(x-me.p[0],z-me.p[2])<9)continue
+    return site.guard==='drone'?spawnDrone(x,z,site):spawnRobot(x,z,site)
+   }
+  }
+  if(list.length>=7)return
   let a=Math.random()*6.28,d=22+Math.random()*14,x=me.p[0]+cos(a)*d,z=me.p[2]+sin(a)*d,h=land.height(x,z)
   if(h<.4||!chunks.has(S.ck(x,z)))return
-  let far=home(x,z),bio=land.biome(x,z),r=Math.random(),plant=land.landmarks(x,z).find(m=>m.kind==='factory'&&hypot(m.x-x,m.z-z)<70),ruin=land.landmarks(x,z).find(m=>m.kind==='ruin'&&hypot(m.x-x,m.z-z)<60)
-  if(plant&&r<.75&&list.filter(b=>b.mob==='drone').length<3)return spawnDrone(plant.x,plant.z)
-  if(ruin&&r<.6&&list.filter(b=>b.mob==='robot').length<2)return spawnRobot(x,z)
-  if(far>110&&r<.16)return spawnDrone(x,z)
-  if(far>150&&r<.25)return spawnRobot(x,z)
+  let far=home(x,z),bio=land.biome(x,z),r=Math.random()
   let m=far<60||bio===2?BLUE:bio===0?(r<.6?BLUE:RED):bio===3?(r<.55?GREEN:BLUE):bio===1?(r<.55?YELLOW:RED):(r<.55?RED:YELLOW)
   spawnSlime(m,x,z)
  }
@@ -171,22 +178,38 @@ function nature(S){
   }
  }
  const scenePoint=p=>{let t=S.origin();return {x:p[0]-t[0],y:p[1],z:p[2]-t[2]}}
+ // A guard fights only on its own ground. Once it or the intruder leaves, it goes back to its post.
+ const GROUND=26,RING=8.5
+ function duty(b,k,dt){
+  let ai=b.ai,post=b.post||(b.post={x:k.p[0],z:k.p[2]}),dx=k.p[0]-post.x,dz=k.p[2]-post.z,out=hypot(dx,dz),inside=hypot(me.p[0]-post.x,me.p[2]-post.z)<GROUND
+  if(out>GROUND||!inside)ai.back=true
+  else if(out<GROUND*.75)ai.back=false
+  // The nearest point of a ring around the building, so the way home never leads through its walls.
+  let u=out>.5?[dx/out,dz/out]:[1,0],spot=[post.x+u[0]*RING,0,post.z+u[1]*RING],away=out>RING+3
+  ai.lost=ai.back&&away?(ai.lost||0)+dt:0
+  // Stuck behind something for too long and out of reach: a fresh guard takes its place.
+  if(ai.lost>30&&near(k.p,me.p)>14){remove(b);return null}
+  return {free:!ai.back,away:ai.back&&away,spot,post}
+ }
  function drone(b,dt){
-  let k=b.isle[0],ai=b.ai||(b.ai={t:2,a:0}),l=k.rb.linvel(),eye_=add(me.p,[0,1.1,0]),d=near(k.p,me.p),alert=d<32&&!me.ride&&!rules.creative
+  let k=b.isle[0],ai=b.ai||(b.ai={t:2,a:0}),l=k.rb.linvel(),eye_=add(me.p,[0,1.1,0]),d=near(k.p,me.p),job=duty(b,k,dt);if(!job)return
+  let alert=job.free&&d<32&&!me.ride&&!rules.creative,fast=job.away?5.5:3.2
   ai.a+=dt*.45
-  let goal=alert?add(me.p,[cos(ai.a)*5.5,0,sin(ai.a)*5.5]):add(k.p,[cos(ai.a)*3,0,sin(ai.a)*3]),h=max(0,land.height(k.p[0],k.p[2]))+(alert?2.3:3.4)+sin(ai.a*3)*.3
-  let want=[clip((goal[0]-k.p[0])*.9,-3.2,3.2),clip((h-k.p[1])*2,-3,3),clip((goal[2]-k.p[2])*.9,-3.2,3.2)],g=S.gravity(k.p[1])
+  let goal=alert?add(me.p,[cos(ai.a)*5.5,0,sin(ai.a)*5.5]):job.away?job.spot:[job.post.x+cos(ai.a*.5)*RING,0,job.post.z+sin(ai.a*.5)*RING],h=max(0,land.height(k.p[0],k.p[2]))+(alert?2.3:3.4)+sin(ai.a*3)*.3
+  let want=[clip((goal[0]-k.p[0])*.9,-fast,fast),clip((h-k.p[1])*2,-3,3),clip((goal[2]-k.p[2])*.9,-fast,fast)],g=S.gravity(k.p[1])
   push(k,[(want[0]-l.x)*b.mass*2.2*dt,((want[1]-l.y)*4+g)*b.mass*dt,(want[2]-l.z)*b.mass*2.2*dt])
   let to=sub(eye_,k.p),yaw=qAxis(Y,Math.atan2(-to[0],-to[2]));if(alert)k.rb.setRotation({x:yaw[0],y:yaw[1],z:yaw[2],w:yaw[3]},true)
   if(alert&&(ai.t-=dt)<=0){ai.t=2.6+Math.random();let from=add(k.p,add(mul(unit(to),.6),[0,-.1,0]));bolts.push({p:from,v:mul(unit(sub(eye_,from)),13),t:3});on('beam',{p:from})}
  }
  function robot(b,dt){
-  let k=b.isle[0],ai=b.ai||(b.ai={t:1}),l=k.rb.linvel(),to=sub(me.p,k.p),d=hypot(to[0],to[2]),alert=d<17&&!me.ride&&!rules.creative
-  if(alert){
+  let k=b.isle[0],ai=b.ai||(b.ai={t:1}),l=k.rb.linvel(),to=sub(me.p,k.p),d=hypot(to[0],to[2]),job=duty(b,k,dt);if(!job)return
+  let alert=job.free&&d<17&&!me.ride&&!rules.creative
+  if(!alert&&job.away){to=sub(job.spot,k.p);to[1]=0;d=hypot(to[0],to[2])}
+  if(alert||job.away){
    let v=unit([to[0],0,to[2]]),s=d>1.2?2.7:0;push(k,[(v[0]*s-l.x)*b.mass*15*dt,0,(v[2]*s-l.z)*b.mass*15*dt])
    let yaw=qAxis(Y,Math.atan2(-to[0],-to[2]));k.rb.setRotation({x:yaw[0],y:yaw[1],z:yaw[2],w:yaw[3]},true)
    if(d>1.5&&hypot(l.x,l.z)<.6&&abs(l.y)<.2&&(ai.t-=dt)<0){ai.t=1;push(k,[0,b.mass*4,0])}
-   if(d<1.35&&abs(to[1])<1.8&&S.now()-me.hurt>1.2){hurt(16,k.p);on('thud',{p:k.p,m:4})}
+   if(alert&&d<1.35&&abs(to[1])<1.8&&S.now()-me.hurt>1.2){hurt(16,k.p);on('thud',{p:k.p,m:4})}
   }
  }
  function tick(dt){

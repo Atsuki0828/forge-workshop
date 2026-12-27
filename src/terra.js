@@ -67,7 +67,9 @@ function terra(seed=1){
   let x=(cx+.5)*CHUNK,z=(cz+.5)*CHUNK
   if(kind==='space'){x=60;z=0}
   let h=max(height(x,z),.4)
-  return {kind,name:siteNames[kind],cx,cz,x,z,h:kind==='sky'?h+95+r(3)*35:kind==='space'?1500:h,ground:h,seed:floor(r(4)*1e6)}
+  // Machines keep watch at every factory and at some of the ruins; the first ruin near home is one of them.
+  let guard=kind==='factory'?'drone':kind==='ruin'&&(known[cx+','+cz]||r(5)<.55)?'robot':null
+  return {kind,guard,name:kind==='ruin'&&guard?'守られた遺跡':siteNames[kind],cx,cz,x,z,h:kind==='sky'?h+95+r(3)*35:kind==='space'?1500:h,ground:h,seed:floor(r(4)*1e6)}
  }
  const places=new Map()
  function landmarks(x,z,R=16){

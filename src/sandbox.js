@@ -330,7 +330,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  function knock(b,i,push=O){
   let before=b.mob,list=detachPiece(b,i).map(x=>{
    let has=m=>x.pieces.some(q=>q.m===m)
-   if(before&&(before==='drone'?has(CORE)&&has(GUN):has(ROBOT)&&x.pieces.length>1))x.mob=before
+   if(before&&(before==='drone'?has(CORE)&&has(GUN):has(ROBOT)&&x.pieces.length>1)){x.mob=before;x.post=b.post;x.ai=b.ai}
    return place(x,add(b.speed||O,x.mob?O:push))
   })
   return list

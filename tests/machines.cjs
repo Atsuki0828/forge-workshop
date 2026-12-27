@@ -148,6 +148,24 @@ const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
   }
   assert.equal(strength(A.YELLOW),strength(1));assert.ok(strength(A.ACID)>strength(A.YELLOW))
  }
+ if(pick('guard')){
+  let A2=k=>{let s=make({peace:false},true),m=s.land.landmarks(0,0).find(m=>m.guard===k);return [s,m]},of=(s,k)=>s.life.mobs().filter(b=>b.mob===k)
+  for(let kind of ['drone','robot']){
+   let [s,m]=A2(kind);assert.ok(m,'a guarded place for '+kind);let stand=d=>{s.warp([m.x+d,Math.max(0,s.land.height(m.x+d,m.z))+.2,m.z]);s.me.hp=1e9};stand(20)
+   for(let i=0;i<60&&!of(s,kind).length;i++)s.run(1);let b=of(s,kind)[0],off=()=>Math.hypot(b.p[0]-m.x,b.p[2]-m.z);assert.ok(b,kind+' appears at '+m.name);assert.ok(off()<27,'inside its ground')
+   // Walk away slowly: it may follow to the edge but never leaves, then goes home and stops shooting.
+   let far=0;for(let d=20;d<44;d+=2){stand(d);s.run(1);if(b.rb)far=Math.max(far,off())}
+   assert.ok(far<30,kind+' stays near its ground '+far);stand(40);s.run(12);let shots=s.saw('beam').length;s.run(6);assert.equal(s.saw('beam').length,shots,'no shots at someone outside')
+   assert.ok(of(s,kind).every(b=>Math.hypot(b.p[0]-m.x,b.p[2]-m.z)<13),kind+' went back '+of(s,kind).map(b=>Math.hypot(b.p[0]-m.x,b.p[2]-m.z).toFixed(0)))
+   // Thrown far out, it returns by itself.
+   b=of(s,kind)[0];if(b){let a=[m.x+34,s.land.height(m.x+34,m.z+4)+3,m.z+4],o=s.origin;b.rb.setTranslation({x:a[0]-o[0],y:a[1],z:a[2]-o[2]},true);s.run(25);let l=of(s,kind).map(b=>Math.hypot(b.p[0]-m.x,b.p[2]-m.z));assert.ok(l.every(v=>v<14),kind+' returns '+l);console.log('  '+kind+' guard: reached at most',far.toFixed(0)+' m from its post, back within',Math.max(0,...l).toFixed(0)+' m')}
+  }
+  // Far from any guarded place only slimes turn up.
+  let s=make({peace:false},true),spot=null;for(let x=200;x<2500&&!spot;x+=60)for(let z=-600;z<600;z+=60)if(s.land.height(x,z)>1&&!s.land.landmarks(x,z).some(m=>m.guard&&Math.hypot(m.x-x,m.z-z)<110)){spot=[x,z];break}
+  s.warp([spot[0],s.land.height(...spot)+.2,spot[1]]);let seen=new Set();for(let i=0;i<240;i++){s.me.hp=1e9;s.run(1);s.life.mobs().forEach(b=>seen.add(b.mob))}
+  assert.deepEqual([...seen],['slime'],'only slimes in the wild '+[...seen])
+  let all=[];for(let x=-3000;x<3000;x+=1000)for(let z=-3000;z<3000;z+=1000)all.push(...s.land.landmarks(x,z).filter(m=>m.kind==='ruin'));let g=all.filter(m=>m.guard).length/all.length;assert.ok(g>.3&&g<.8,'some ruins are guarded '+g)
+ }
  if(pick('blast')){
   let s=make({},true),[x,z]=plain(s),w=s.place(kit([[solid(0,block(.2,1,.2)),O],[solid(0,block(.2,1,.2)),[0,1,0],qId,0,[0,.5,0]]],flat(s,x+.8,z,.6)));s.run(.5);let n=s.bodies.size;s.me.hp=100;s.explode(flat(s,x,z,.3),1.5);s.run(1);assert.ok(s.bodies.size>n,'blast breaks things');assert.ok(s.me.hp<100||true)
   // powder lights from heat
