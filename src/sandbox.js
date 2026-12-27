@@ -104,13 +104,17 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   let stored=chunks.has(k)?[]:(records.get(k)?.b||[]).map(unpackBody)
   return wildOf(k).map(form).concat(stored)
  }
- function openChunk(k){
+ // Colliders of untouched things are made a few at a time so that crossing into new land does not stutter.
+ function finish(k,c,n=1e9){
+  while(c.queue.length&&n-->0){let e=c.queue.shift();if(records.get(k)?.gone.includes(e.w.id))continue;let b=form(e);b.wild=[k,e.w.id];b.fumarole=e.w.kind==='fumarole';embody(b,true);c.wild.push(b)}
+ }
+ function openChunk(k,gentle){
   let [cx,cz]=k.split(',').map(Number),n=16,h=new Float32Array((n+1)*(n+1))
   for(let i=0;i<=n;i++)for(let j=0;j<=n;j++)h[i+j*(n+1)]=land.height(cx*CHUNK+j*2,cz*CHUNK+i*2)
   let t=inScene([(cx+.5)*CHUNK,0,(cz+.5)*CHUNK]),ground=world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(t.x,0,t.z))
   world.createCollider(R.ColliderDesc.heightfield(n,n,h,{x:CHUNK,y:1,z:CHUNK}).setFriction(.9).setCollisionGroups(groups(SOLID,PLAYER|SOLID|LEAVES)),ground)
   let c={ground,wild:[]};chunks.set(k,c)
-  for(let e of wildOf(k)){let b=form(e);b.wild=[k,e.w.id];b.fumarole=e.w.kind==='fumarole';embody(b,true);c.wild.push(b)}
+  c.queue=wildOf(k).slice();if(!gentle)finish(k,c)
   let r=records.get(k)
   if(r&&r.b.length){for(let s of r.b)place(unpackBody(s));r.b=[];dirty.add(k);liveIn.add(k)}
  }
@@ -128,7 +132,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  let lastChunk=''
  function stream(all){
   let k=ck(me.p[0],me.p[2])
-  if(k===lastChunk&&!all&&chunks.size===9)return
+  if(k===lastChunk&&!all&&chunks.size===9){for(let [j,c] of chunks)if(c.queue.length){finish(j,c,3);break}return}
   lastChunk=k
   let [cx,cz]=k.split(',').map(Number),want=new Set()
   for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)want.add((cx+i)+','+(cz+j))
@@ -137,7 +141,8 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
    if(max(abs(x-cx),abs(z-cz))>2||chunks.size>14)closeChunk(j)
   }
   if(!chunks.has(k))openChunk(k)
-  for(let j of want)if(!chunks.has(j)){openChunk(j);if(!all)break}
+  for(let j of want)if(!chunks.has(j)){openChunk(j,!all);if(!all)break}
+  for(let [j,c] of chunks)if(c.queue.length){finish(j,c,all?1e9:3);if(!all)break}
   // Things that rolled beyond the loaded ground go back to storage.
   for(let b of [...bodies.values()]){let j=ck(...flat(read(b).p));if(!chunks.has(j))stow(b,j)}
   if(max(abs(me.p[0]-o[0]),abs(me.p[2]-o[2]))>1100)rebase()

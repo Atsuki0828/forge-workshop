@@ -56,7 +56,16 @@ function terra(seed=1){
   return list
  }
  // ---- places worth finding
- const known={'1,-2':'wreck','3,-3':'ruin','-4,-3':'factory','2,5':'sky','0,0':'space'}
+ // The first places are always near home and on dry land: a flooded one moves along its circle.
+ const known={'0,0':'space'}
+ for(let [cx,cz,kind] of [[1,-2,'wreck'],[3,-3,'ruin'],[-4,-3,'factory'],[2,5,'sky']]){
+  let r=hypot(cx+.5,cz+.5),a0=Math.atan2(cz+.5,cx+.5)
+  for(let n=0;n<48;n++){
+   let a=a0+(n&1?1:-1)*Math.ceil(n/2)*.26,q=r+(n>24?1.6:0),x=n?Math.floor(cos(a)*q):cx,z=n?Math.floor(sin(a)*q):cz,h=height((x+.5)*CHUNK,(z+.5)*CHUNK)
+   if(known[x+','+z]||h<.9&&n<47)continue
+   known[x+','+z]=kind;break
+  }
+ }
  const siteNames={wreck:'廃材置き場',ruin:'古代遺跡',factory:'ドローン工場',sky:'空中遺跡',space:'宇宙遺跡'}
  function landmark(cx,cz){
   let kind=known[cx+','+cz],r=k=>wildRandom(cx*31+k,cz*29-k,401+s0*101)
@@ -66,6 +75,7 @@ function terra(seed=1){
   }
   let x=(cx+.5)*CHUNK,z=(cz+.5)*CHUNK
   if(kind==='space'){x=60;z=0}
+  if(kind!=='sky'&&kind!=='space'&&!known[cx+','+cz]&&height(x,z)<.6)return null
   let h=max(height(x,z),.4)
   // Machines keep watch at every factory and at some of the ruins; the first ruin near home is one of them.
   let guard=kind==='factory'?'drone':kind==='ruin'&&(known[cx+','+cz]||r(5)<.55)?'robot':null
@@ -95,7 +105,7 @@ function terra(seed=1){
   if(o.kind==='wreck'){for(let i=0;i<5;i++)add_(.5+r(i)*.9,.25+r(i+9)*.3,.4+r(i+5)*.5,cos(i*1.3)*2.6,.1,sin(i*1.3)*2.6,r(i+20)*3,i%2?0:4)}
   if(o.kind==='ruin'||o.kind==='factory'){
    let f=o.kind==='factory',m=f?10:1
-   add_(9,.6,9,0,-.15,0)
+   add_(9,3.6,9,0,-1.65,0)
    for(let i=0;i<4;i++){let x=i&1?3.7:-3.7,z=i&2?3.7:-3.7,h=f?3.4:1.6+r(i)*2.6;add_(.9,h,.9,x,.1+h/2,z,0,m)}
    if(f){add_(8.4,.6,8.4,0,3.8,0,0,m);add_(2.4,2.2,2.4,0,1.2,-1,0,4);add_(.8,3,.8,2.4,5.4,2.4,0,m)}
    else{add_(8.2,.6,.9,0,2.2+r(9)*.6,-3.7);add_(.9,1.1,4,-3.7,.6,0)}

@@ -1,6 +1,6 @@
 // Sandbox controls and screens: a transparent 2D layer over the picture from scene.js.
 // host: {view,audio,touch,dpr,load():saved,save(pack),canvas,picture(name),bench(),old(),wipe()}
-const playDefault={quality:'auto',shadow:1,grass:1,dust:1,muzzle:1,explosion:1,shake:1,bgm:1,sfx:1,hint:1,flipX:0,flipY:0}
+const playDefault={quality:'auto',shadow:1,grass:1,dust:1,muzzle:1,explosion:1,shake:1,bgm:1,sfx:1,hint:1,flipX:0,flipY:0,speed:1}
 const playLight={quality:'low',shadow:0,grass:0,dust:0,muzzle:0,explosion:0,shake:0}
 function play(canvas,host,R){
  const c=canvas.getContext('2d'),view=host.view||{draw(){return 0},resize(){},settings(){},event(){},attach(){}},audio=host.audio
@@ -304,10 +304,10 @@ function play(canvas,host,R){
   let [x,y,w,h]=card(420,540),X=x+14,b=w-28,step=(h-52)/10.2
   label('設定',x+18,y+26,19);label('重いと感じたら切ってください',x+w-16,y+27,11,muted,'right',w-100)
   const t=(name,key)=>[name+'　'+(set[key]?'ON':'OFF'),()=>applySettings({[key]:set[key]?0:1}),!!set[key]]
-  list([t('爆発','explosion'),t('火・火花・噴射','muzzle'),t('砂ぼこり・煙','dust'),t('画面揺れ','shake'),t('影','shadow'),t('草と花','grass'),t('ヒント','hint'),t('BGM','bgm'),t('効果音','sfx'),t('視点の左右反転','flipX'),t('視点の上下反転','flipY')],X,y+48,b,step*6,2)
+  list([t('爆発','explosion'),t('火・火花・噴射','muzzle'),t('砂ぼこり・煙','dust'),t('画面揺れ','shake'),t('影','shadow'),t('草と花','grass'),t('ヒント','hint'),t('BGM','bgm'),t('効果音','sfx'),t('視点の左右反転','flipX'),t('視点の上下反転','flipY'),['視点の速さ　'+({.6:'遅い',1:'普通',1.6:'速い'}[set.speed]||'普通'),()=>applySettings({speed:set.speed===1?1.6:set.speed===1.6?.6:1})]],X,y+48,b,step*6,2)
   label('画質（解像度）',X+4,y+48+step*6+8,12,muted)
   list([['自動','auto'],['高','high'],['軽い','low']].map(([n,v])=>[n,()=>applySettings({quality:v}),set.quality===v]),X,y+48+step*6+20,b,step,3)
-  list([['軽量モード',()=>applySettings(playLight)],['すべてON',()=>applySettings({...playDefault,flipX:set.flipX,flipY:set.flipY})]],X,y+48+step*7+24,b,step,2)
+  list([['軽量モード',()=>applySettings(playLight)],['すべてON',()=>applySettings({...playDefault,flipX:set.flipX,flipY:set.flipY,speed:set.speed})]],X,y+48+step*7+24,b,step,2)
   btn('閉じる',X,y+h-step+2,b,step-10,()=>open_(back==='title'?'title':'pause'))
  }
  function help(){
@@ -431,7 +431,7 @@ function play(canvas,host,R){
  }
  // ---- input. down/move/up take visible pixels
  let chirp=2,wasWet=false,battleAt=-1,lookAt=-9,looking=false
- function look(dx,dy,k){lookAt=time;sim.me.yaw+=dx*k*(set.flipX?-1:1);sim.me.pitch=clip(sim.me.pitch+dy*k*(set.flipY?-1:1),-1.45,1.45)}
+ function look(dx,dy,k){lookAt=time;k*=set.speed||1;sim.me.yaw+=dx*k*(set.flipX?-1:1);sim.me.pitch=clip(sim.me.pitch+dy*k*(set.flipY?-1:1),-1.45,1.45)}
  function down(id,x,y){
   audio?.unlock();x/=fitK;y/=fitK
   let b=hit.slice().reverse().find(q=>x>=q.x&&x<q.x+q.w&&y>=q.y&&y<q.y+q.h)

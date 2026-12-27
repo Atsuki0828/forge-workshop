@@ -265,19 +265,21 @@ function sceneView(canvas,options={}){
   t.things=new T.Mesh(soup(list,[t.cx*CHUNK,0,t.cz*CHUNK]),solidMat);t.things.castShadow=t.things.receiveShadow=true;scene.add(t.things);placeTile(t)
  }
  function tilesAround(budget){
-  let cx=floor(sim.me.p[0]/CHUNK),cz=floor(sim.me.p[2]/CHUNK),R=set.quality==='low'?3:4,todo=[]
+  let cx=floor(sim.me.p[0]/CHUNK),cz=floor(sim.me.p[2]/CHUNK),R=set.quality==='low'?3:4,todo=[],late=false
   for(let [k,t] of tiles)if(max(abs(t.cx-cx),abs(t.cz-cz))>R+1){drop(t);tiles.delete(k)}
   for(let i=-R;i<=R;i++)for(let j=-R;j<=R;j++){
    let k=(cx+i)+','+(cz+j),t=tiles.get(k),d=max(abs(i),abs(j))
    if(!t)todo.push([hypot(i,j),k,cx+i,cz+j])
-   else if(sim.dirty.has(k)){things(t);sim.dirty.delete(k)}
+   else if(t.things===undefined)todo.push([hypot(i,j)+.2,k])
+   else if(sim.dirty.has(k)&&(d<=1||!late)){if(d>1)late=true;things(t);sim.dirty.delete(k)}
    else if(set.grass&&d<=2&&t.plants===undefined)todo.push([hypot(i,j)+.5,k])
    if(t?.plants)t.plants.visible=!!set.grass&&d<=2
   }
   todo.sort((a,b)=>a[0]-b[0])
   for(let [,k,x,z] of todo.slice(0,budget)){
    let t=tiles.get(k)
-   if(!t){t={cx:x,cz:z,ground:chunkGround(x,z),things:null,plants:undefined};tiles.set(k,t);scene.add(t.ground);things(t);sim.dirty.delete(k)}
+   if(!t){t={cx:x,cz:z,ground:chunkGround(x,z),things:undefined,plants:undefined};tiles.set(k,t);scene.add(t.ground)}
+   else if(t.things===undefined){t.things=null;things(t);sim.dirty.delete(k)}
    else{t.plants=plants(t.cx,t.cz);if(t.plants)scene.add(t.plants)}
    placeTile(t)
   }
