@@ -34,5 +34,10 @@ const {play,qRot,add,sub,packBody}=new Function(html.split('<script>')[1].split(
   for(let p of ['pause','settings','help','book','confirm','title']){g.open(p);check(p)}
   g.open('');s.undo();run(1);if(!s.hand.b){let q=[...s.bodies.values()].find(b=>!b.fixed&&b.pieces[0].m===1);s.warp([q.p[0],s.land.height(q.p[0],q.p[2]+1.2)+.05,q.p[2]+1.2]);run(3);look(q.p);run(1);assert.ok(s.grab(),'take it again')}
  }
+ // Driving, settings of parts, creative stock and the help pages.
+ g.resize(390,664);k=1;press('メニュー');press('クリエイティブ');assert.ok(s.rules.creative);if(s.hand.b)s.put();run(2);press('素材');press('操縦席');assert.ok(s.hand.b,'seat from the stock');s.put();run(40)
+ let seat=[...s.bodies.values()].find(b=>b.pieces[0].m===26);s.warp([seat.p[0],s.land.height(seat.p[0],seat.p[2]+1.5)+.05,seat.p[2]+1.5]);run(3);look(seat.p);run(1);press('乗る');assert.ok(s.me.ride)
+ for(let [w,h] of [[390,664],[320,454],[667,331],[568,232]]){g.resize(w,h);k=Math.max(.45,w<h?Math.min(1,h/530,w/350):Math.min(1,h/330,w/600));g.frame(.001);let all=g.buttons().filter(q=>q.t!=='操縦');for(let q of all)assert.ok(q.x*k>=-1&&q.y*k>=-1&&(q.x+q.w)*k<=w+1&&(q.y+q.h)*k<=h+1,'drive '+q.t);for(let i=0;i<all.length;i++)for(let j=0;j<i;j++){let p=all[i],q=all[j],ox=Math.min(p.x+p.w,q.x+q.w)-Math.max(p.x,q.x),oy=Math.min(p.y+p.h,q.y+q.h)-Math.max(p.y,q.y);assert.ok(ox<=10||oy<=10,'drive overlap '+p.t+q.t)}for(let p of ['stock','help']){g.open(p);g.frame(.001);for(let q of g.buttons())assert.ok(q.x*k>=-1&&(q.x+q.w)*k<=w+1&&q.y*k>=-1&&(q.y+q.h)*k<=h+1,p+' '+w+' '+q.t)}g.open('')}
+ g.resize(390,664);k=1;press('降りる');assert.ok(!s.me.ride);g.open('help');press('次の');press('次の');press('閉じる')
  console.log('Sandbox screens: touch play, undo, blueprint, settings and 8 screen sizes OK')
 })().catch(e=>{console.error(e);process.exit(1)})

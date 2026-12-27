@@ -122,5 +122,22 @@ const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
   let s=make();s.warp([0,s.land.height(0,0)+.1,0]);let y=s.land.height(3,-3);s.place(makeBody([{...solid(A.FRUIT,A.moveFaces(A.lumpFaces(2,12,.8),v=>mul(v,.07))),r:1,root:O}],[],[3,y+.03,-3],qId));s.run(125);assert.ok(s.saw('grow').length&&[...s.bodies.values()].some(b=>b.fixed&&b.pieces.length>4),'a planted fruit grows into a tree')
   s.me.hp=40;s.spawn(A.FRUIT,'block');s.hand.b.pieces[0].ck=8;s.hand.b.mass=1;assert.ok(s.eat());assert.ok(s.me.hp>60,'cooked food heals '+s.me.hp)
  }
+ if(pick('assemble')){
+  // The way a player does it: aim, join, aim at the orange end, join.
+  let s=make({creative:true},true);s.warp([0,s.land.height(0,0)+.1,0]);let y=s.land.height(0,-2.2),c=s.place(kit([[solid(0,block(1.2,.12,1.2)),O]],[0,y+.7,-2.2]));c.pieces[0].r=1;c.pieces[0].root=O;let l=s.lift(c);l.fixed=true;c=s.place(l);s.run(.2)
+  let look=p=>{let d=sub(p,s.eye());s.me.yaw=Math.atan2(d[0],-d[2]);s.me.pitch=Math.atan2(d[1],Math.hypot(d[0],d[2]));s.run(.05)},say=()=>s.saw('say').at(-1)?.[1]
+  for(let m of [A.MOTOR,A.BEARING,A.ENGINE]){
+   let side=m===A.BEARING?[0,y+.7,-1.6]:m===A.MOTOR?[.6,y+.7,-2.2]:[-.6,y+.7,-2.2];s.warp([side[0]*3.2,s.land.height(side[0]*3.2,-2.2)+.05,m===A.BEARING?.2:-2.2]);s.spawn(m);s.mode.join=true;look(side);let b=s.join();assert.ok(b,'joins '+m+' '+say());s.run(.1)
+   let i=b.pieces.findIndex(q=>q.m===m),ax=qRot(b.q,qRot(b.pieces[i].o,Y)),e=A.spanOf(b.pieces[i].f,qRot(b.pieces[i].o,Y)),end=add(s.spotOf(b,i),mul(ax,-(e[1]-e[0])/2)),n0=b.joints.length
+   s.spawn(0,'wheel');s.mode.join=true;s.mode.turn=m===A.BEARING?qAxis(X,PI/2):qAxis(Z,PI/2);look(end);let w=s.join();assert.ok(w,'wheel on '+m+' '+say());s.run(.1);assert.equal(w.joints.length,n0+1,'wheel turns on '+m)
+  }
+  assert.equal([...s.bodies.values()].filter(b=>b.joints?.length).length,1)
+  // Undo takes the last wheel off again.
+  s.undo();s.run(.1);assert.equal([...s.bodies.values()].find(b=>b.fixed).joints.length,2)
+ }
+ if(pick('far')){
+  let s=make({creative:true},false),[x,z]=plain(s);PITCH=PI/2+.5;let b=s.place(kit(plane(),flat(s,x,z,60)),[0,0,-14]);board(s,b);let p=s.me.p.slice(),worst=0;s.run(60,{up:1,jump:1},()=>{});for(let i=0;i<1200;i++){let t=performance.now();s.step(1/60,{up:1,right:i>600?1:0});worst=Math.max(worst,performance.now()-t);if(i%200===0)s.pack()}
+  let d=norm(sub(s.me.p,p));console.log('  long flight',d|0,'m, still seated',!!s.me.ride,'worst step',worst.toFixed(0),'ms, bodies',s.bodies.size);assert.ok(d>500&&s.me.ride)
+ }
  console.log('Machines: fire, iron, forging, car, steering, engine, boat, plane, rocket, hover, circuits, slimes, robots, blasts, places and farming OK')
 })().catch(e=>{console.error(e);process.exit(1)})

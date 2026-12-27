@@ -517,13 +517,15 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   if(me.ride)leave()
   if(hand.b)put();me.p=[0,land.height(0,0)+.1,0];me.hp=100;me.vy=0;mode.join=false;stream(true);putMe();on('respawn')
  }
+ // Fast propellers turn a lot in one step; two half steps keep their axles true.
+ function turns(q,h){if(!me.ride?.b?.joints?.length)return world.step(q,h);world.timestep=1/120;world.step(q,h);world.step(q,h);world.timestep=1/60}
  function tick(dt,input){
   let g=gravity(me.p[1]);if(world.gravity.y!==-g)world.gravity={x:0,y:-g,z:0}
   if(me.ride){
    let c=gear.ctl;c.f=(input.up||0)-(input.down||0);c.s=(input.right||0)-(input.left||0);c.u=input.jump?1:0;c.b=me.ride.b;c.i=me.ride.i
    let s=spotOf(me.ride.b,me.ride.i);me.p=[s[0],s[1]-.4,s[2]];putMe()
   }else{gear.ctl.b=null;walk(dt,input)}
-  gear.tick(dt);life.tick(dt);world.step(quiet,hooks);shocks()
+  gear.tick(dt);life.tick(dt);turns(quiet,hooks);shocks()
   if(me.ride){let b=me.ride.b;if(!b.rb){let n=bodies.get(b.id);if(n&&n.pieces[me.ride.i]?.m===SEAT)me.ride.b=n;else leave()}}
   if(me.ride){read(me.ride.b);let l=me.ride.b.rb.linvel();me.speed=hypot(l.x,l.y,l.z)}
  }

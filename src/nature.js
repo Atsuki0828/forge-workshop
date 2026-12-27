@@ -103,7 +103,7 @@ function nature(S){
  // ---- creatures
  function mobs(){return [...bodies.values()].filter(b=>b.mob)}
  function spawnSlime(m,x,z){
-  let k=.42+Math.random()*.1,f=moveFaces(lumpFaces(floor(Math.random()*5)+40,16,.86),v=>[v[0]*k,max(-.55,v[1])*k*.85,v[2]*k]),b=makeBody([{m,f,o:qId}],[],[x,land.height(x,z)+.6,z],qId)
+  let k=.42+Math.random()*.1,f=moveFaces(carve(lumpFaces(floor(Math.random()*5)+40,46,.93),[0,-1,0],.55,0),v=>[v[0]*k,v[1]*k*.92,v[2]*k]),b=makeBody([{m,f,o:qId}],[],[x,land.height(x,z)+.32,z],qId)
   b.mob='slime';b.ai={t:0,fuse:0};return place(b)
  }
  const joinAll=(list,p)=>{let P=[],L=[];for(let [m,at,q] of list){let x=movePiece(makeDevice(m),q||qId,at);if(P.length)L.push({a:0,b:P.length,p:mul(at,.6)});P.push(x)}return makeBody(P,L,p,qId)}

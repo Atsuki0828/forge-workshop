@@ -4,6 +4,7 @@ const devModes={
  23:['OFF','ON'],24:['信号で通す','信号で止める'],25:['点灯','消灯'],26:['姿勢を自動で保つ','自動で保たない'],27:['常に噴射','前後','前後（逆）','右だけ','左だけ','上昇ボタン','停止'],28:['浮く','止める']
 }
 const modeName=q=>q.m===SWITCH?(q.on?'ON':'OFF'):devModes[q.m]?.[q.mo||0]||''
+const PROP=9 // real propellers turn far faster than the physics can follow, so their push is scaled up
 function machines(S){
  const {R,world,land,me,bodies,rules,on,poseOf,spotOf}=S,ctl={f:0,s:0,u:0,b:null,i:0},vec=v=>({x:v[0],y:v[1],z:v[2]}),arr=v=>[v.x,v.y,v.z]
  let netClock=0
@@ -59,9 +60,11 @@ function machines(S){
    let power=q.m===MOTOR?(q.pw||0):clip(abs((q.T??S.warmth())-S.warmth())/420,0,1);j.w=w
    if(steer){if(!j.servo){j.servo=true;j.joint.configureMotorModel(R.MotorModel.ForceBased);j.joint.setLimits(-.7,.7)}let a=level(b,q,right)*.55;j.joint.configureMotorPosition(a*Math.sign(ax[1]||1)*-1,6000,300);A.rb.wakeUp();continue}
    if(j.servo){j.servo=false;j.joint.configureMotorVelocity(0,0);j.joint.setLimits(-1e6,1e6)}
-   let top=q.m===MOTOR?90:55,limit=(q.m===MOTOR?200:300)*power,J=0
+   let top=q.m===MOTOR?58:46,limit=(q.m===MOTOR?320:380)*power,J=0
    if(q.mo===7){J=-clip(w*.25,-14,14)*dt;q.out=abs(J/dt*w)*.85}
-   else{let lv=level(b,q,right,ax);q.lv=lv;if(lv){J=clip((top*lv-w)*j.I*.5,-limit*abs(lv)*dt,limit*abs(lv)*dt);if(q.m===ENGINE&&q.T&&!rules.creative)q.T-=min(q.T-S.warmth(),abs(J/dt*w)*dt*.0035)}else if(mine)J=clip(-w*j.I*.25,-60*dt,60*dt)}
+   else{let lv=level(b,q,right,ax);q.lv=lv;
+    // Wheels: keep the slip small so the tyres hold.
+    if(mine&&abs(dot(ax,right))>.5){let v=A.rb.linvel(),r=j.r||(j.r=max(.1,...B.list.flatMap(i=>b.pieces[i].f.flatMap(f=>f.p.map(p=>{let d=sub(p,j.p);return norm(sub(d,mul(j.axis,dot(d,j.axis))))})))));top=min(top,hypot(v.x,v.z)/r+9)}if(lv){J=clip((top*lv-w)*j.I*.5,-limit*abs(lv)*dt,limit*abs(lv)*dt);if(q.m===ENGINE&&q.T&&!rules.creative)q.T-=min(q.T-S.warmth(),abs(J/dt*w)*dt*.0035)}else if(mine)J=clip(-w*j.I*.25,-60*dt,60*dt)}
    // Turning through thin mounts must not shake light parts to pieces.
    if(J){B.rb.applyTorqueImpulse(vec(mul(ax,J)),true);if(!A.fixed)A.rb.applyTorqueImpulse(vec(mul(ax,-J)),true)}
   }
@@ -119,11 +122,11 @@ function machines(S){
    let rn=qRot(q,n),at=add(o,qRot(q,c)),arm=sub(at,com),v=add(l,cross(w,arm)),vn=dot(v,rn);if(vn<=.02)continue
    let under=water&&at[1]<0&&land.height(at[0]+base[0],at[2]+base[2])<0,s=norm(v),lever=cross(arm,rn)
    // Pressure grows with speed times the speed into the face: a tilted plate lifts, a flat one drags.
-   let g=(under?145:rho*(1.2+18*(1-vn/s)**2))*a*s
-   hits.push([rn,arm,g*vn]);stiff+=g*(1/(b.isle.length>1?b.mass:k.m)+dot(lever,lever)/k.I)
+   let g=(under?145:rho*(1.2+18*(1-vn/s)**2)*1)*a*s,boost=!under&&spin>18&&b.isle.length>1&&norm(cross(w,arm))>speed*1.4?PROP:1
+   hits.push([rn,arm,g*vn,boost]);stiff+=g*(1/(b.isle.length>1?b.mass:k.m)+dot(lever,lever)/k.I)
   }
   // Dividing by the total stiffness keeps an explicit step from overshooting, whatever the shape.
-  let F=O,T=O,soft=1/(1+max(0,stiff*dt-.8));for(let [n,arm,f] of hits){let x=mul(n,-f*soft);F=add(F,x);T=add(T,cross(arm,x))}
+  let F=O,T=O,soft=1/(1+max(0,stiff*dt-.8));for(let [n,arm,f,boost] of hits){let x=mul(n,-f*soft);F=add(F,mul(x,boost));T=add(T,cross(arm,x))}
 
   k.rb.applyImpulse(vec(mul(F,dt)),false);k.rb.applyTorqueImpulse(vec(mul(T,dt)),false)
  }
@@ -144,8 +147,8 @@ function machines(S){
   }
   ctl.fly=true
   let r=k.rb.rotation(),rq=[r.x,r.y,r.z,r.w],o=qMul(rq,q.o||qId),up=qRot(o,Y),f=qRot(o,[0,0,-1]),right=qRot(o,X),w=arr(k.rb.angvel())
-  let flat=unit([f[0],0,f[2]]),speed=norm(arr(k.rb.linvel())),pitch=ctl.u*.24+(speed>5?.05:0)-(speed<5?ctl.f*.3:0),want=unit(add(add(Y,mul(flat,-pitch)),mul([right[0],0,right[2]],ctl.s*.3))),e=cross(up,want)
-  let goal=add(mul(e,4),mul(Y,-ctl.s*.9)),g=min(1,dt*10)
+  let flat=unit([f[0],0,f[2]]),speed=norm(arr(k.rb.linvel())),pitch=ctl.u*.22*clip((speed-7)/6,0,1)+(speed>5?.04:0)-(speed<5?ctl.f*.3:0),want=unit(add(add(Y,mul(flat,-pitch)),mul([right[0],0,right[2]],ctl.s*.3))),e=cross(up,want)
+  let goal=add(mul(e,4),mul(Y,-ctl.s*.9)),g=min(1,dt*24)
   k.rb.setAngvel(vec(add(w,mul(sub(goal,w),g))),true)
   // Hold the course: sideways slip fades, as with a tail fin.
   let l=arr(k.rb.linvel()),slip=dot(l,[right[0],0,right[2]]),air_=S.air(t.y)/3.2;k.rb.setLinvel(vec(sub(l,mul([right[0],0,right[2]],slip*min(1,dt*1.2*air_)))),true)

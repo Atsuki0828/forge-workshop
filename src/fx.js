@@ -50,6 +50,12 @@ function fxKit(T,scene,textures){
  }
  const api={
   scraps,
+  fire(p,r){
+   emit(glow,{x:p[0]+rnd(-r,r)*.6,y:p[1]+rnd(0,r*.5),z:p[2]+rnd(-r,r)*.6,vy:rnd(.7,1.6),color:Math.random()<.4?0xffc24a:0xff6a1c,size:r*rnd(1,1.9),end:r*.2,life:rnd(.3,.6),alpha:.75,drag:.6})
+   if(Math.random()<.12)emit(spark,{x:p[0],y:p[1]+r*.5,z:p[2],vx:rnd(-.6,.6),vy:rnd(1,2.6),vz:rnd(-.6,.6),color:0xffb347,size:.03,end:.01,life:rnd(.5,1.1)})
+  },
+  smoke(p,r,color=0x55505a,a=.3){emit(smoke,{x:p[0],y:p[1]+r,z:p[2],vx:rnd(-.2,.3),vy:rnd(.6,1.2),vz:rnd(-.2,.2),color,size:r*rnd(1,1.6),end:r*rnd(4,6),life:rnd(1.2,2.2),alpha:a,drag:.4})},
+  jet(p,d,k=1){emit(glow,{x:p[0],y:p[1],z:p[2],vx:d[0]*14+rnd(-1,1),vy:d[1]*14+rnd(-1,1),vz:d[2]*14+rnd(-1,1),color:Math.random()<.5?0xffd07a:0xff7a2a,size:.5*k,end:1.2*k,life:.28,alpha:.8,drag:1});if(Math.random()<.4)emit(smoke,{x:p[0],y:p[1],z:p[2],vx:d[0]*9,vy:d[1]*9,vz:d[2]*9,color:0xd8d0cc,size:.6*k,end:2.6*k,life:.9,alpha:.35,drag:1.4})},
   explosion(p,k=1){
    burst(glow,1,p,0,{color:0xfff1c2,size:7*k,end:11*k,life:.18,alpha:1})
    burst(glow,16,p,7*k,{color:0xff9a2a,size:2.2*k,end:.4,life:.45,drag:3})
