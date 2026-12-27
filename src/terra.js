@@ -102,7 +102,12 @@ function terra(seed=1){
  }
  function structure(o){
   let r=k=>wildRandom(o.seed,k,87),P=[],add_=(w,h,d,x,y,z,a=0,m=1)=>P.push({m,r:1,f:moveFaces(block(w,h,d,1),v=>add(rot(v,a),[x,y,z]))})
-  if(o.kind==='wreck'){for(let i=0;i<5;i++)add_(.5+r(i)*.9,.25+r(i+9)*.3,.4+r(i+5)*.5,cos(i*1.3)*2.6,.1,sin(i*1.3)*2.6,r(i+20)*3,i%2?0:4)}
+  if(o.kind==='wreck'){for(let i=0;i<5;i++)add_(.5+r(i)*.9,.25+r(i+9)*.3,.4+r(i+5)*.5,cos(i*1.3)*2.6,height(o.x+cos(i*1.3)*2.6,o.z+sin(i*1.3)*2.6)-o.h+.08,sin(i*1.3)*2.6,r(i+20)*3,i%2?0:4)
+   // A dead crane that can be seen from afar, and the bones of an old cart half sunk beside it. Each group sits on the ground under it.
+   let g=(x,z)=>height(o.x+x,o.z+z)-o.h,lay=(m,f,p,q)=>P.push({m,r:1,f:moveFaces(f,v=>add(qRot(q,v),p))}),a=g(3.5,-3),b=g(-3.7,-2.4),z20=qAxis(Z,.2)
+   add_(1.5,1.4,1.5,3.5,a-.3,-3,.3,1);add_(.34,5.6,.34,3.5,a+2.9,-3,.3,10);lay(10,block(4.6,.26,.26,1),[2,a+5.2,-2.55],qMul(qAxis(Y,.3),z20));lay(10,block(.06,1.5,.06,1),[.05,a+4.1,-1.95],qId);add_(.3,.26,.3,.05,a+3.3,-1.95,.3,10)
+   lay(0,block(1.1,.12,2.5,1),[-3.7,b+.42,-2.4],qMul(qAxis(Y,.7),z20));lay(0,prism(12,.5,.5,.16),[-4.5,b+.3,-1.9],qMul(qAxis(Y,.7),qMul(z20,qAxis(Z,PI/2))));lay(0,prism(12,.5,.5,.16),[-2.6,g(-2.6,-3.6)+.05,-3.6],qMul(qAxis(Y,1.9),qAxis(X,.25)))
+   for(let [w,h,x,z,t] of [[1.5,1,-1.7,4,.15],[.9,.55,-.4,4.2,.15],[1.1,.7,1.5,3.9,-.3]])add_(w,h+1,.3,x,g(x,z)+(h-1)/2,z,t,1)}
   if(o.kind==='ruin'||o.kind==='factory'){
    let f=o.kind==='factory',m=f?10:1
    add_(9,3.6,9,0,-1.65,0)

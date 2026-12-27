@@ -28,7 +28,7 @@ function play(canvas,host,R){
   ['iron','たき火を石で囲うと熱くなる。赤鉄鉱をそばに置く','600℃以上で、赤鉄鉱が鉄になる'],
   ['forge','赤く焼けた鉄を、道具で「振る」','熱い鉄は叩くと薄く伸びる'],
   ['eat','木の実や小さく切った青スライムを持って「食べる」','焼くと、体力がもっと回復する'],
-  ['part','右上の矢印の「廃材置き場」や「ドローン工場」へ','機械の部品を集めよう'],
+  ['part','黄色い矢印の先にある「廃材置き場」で部品を拾う','機械の部品を集めよう'],
   ['hinge','ベアリングを車体に付け、オレンジの面に車輪を付ける','オレンジの面に付けた物は回る'],
   ['ride','操縦席を車体に付けて「乗る」','熱エンジンやモーターで走る車を作ろう'],
   ['power','太陽電池・バッテリー・モーターを鉄でつなぐ','電気は、鉄と機械の部品だけを伝わる'],
@@ -180,7 +180,14 @@ function play(canvas,host,R){
    axe:b=>hb&&has(hb,0)&&!has(hb,1)?one(b,1)&&b.mass<9:hb?one(b,0)&&b.mass<4:one(b,1)&&b.mass<6,
    grip:b=>!b.fixed&&has(b,0)&&has(b,1),tree:b=>b.fixed&&has(b,LEAF),plank:b=>!b.fixed&&has(b,0)&&b.mass>12&&!hb?.pieces.every(q=>q.m===0),
    fire:b=>hb&&has(hb,3)?one(b,HAY)||false:one(b,3)&&b.mass<30,iron:b=>one(b,2),forge:b=>has(b,4)&&b.pieces.some(q=>q.T>650),eat:b=>one(b,FRUIT)
-  }[k];if(!test)return null
+  }[k]
+  // Later goals lead to a place: scrap for machines, the sky ruin for rockets.
+  if(!test){
+   let want={part:['wreck'],hinge:['wreck'],ride:['wreck'],power:['wreck','factory'],space:['sky']}[k]
+   if(!want||hb?.pieces.some(q=>isDev(q.m))||sim.me.ride)return null
+   let near=sim.land.landmarks(sim.me.p[0],sim.me.p[2]).filter(m=>want.includes(m.kind)).map(m=>[hypot(m.x-sim.me.p[0],m.z-sim.me.p[2]),m]).sort((a,b)=>a[0]-b[0])[0]
+   return near&&near[0]>14?{p:[near[1].x,near[1].h+1.5,near[1].z],place:true}:null
+  }
   let best=null,far=60
   let look_=b=>{let d=norm(sub(b.p,sim.me.p));if(d<far&&b!==hb&&!b.mob&&test(b)){far=d;best=b}}
   for(let b of sim.bodies.values())look_(b);for(let c_ of sim.chunks.values())c_.wild.forEach(look_)
@@ -189,11 +196,11 @@ function play(canvas,host,R){
  function pointer(){
   if(time>goalAt){goalAt=time+.4;goal=seek()}
   if(!goal)return
-  let b=goal,p=add(b.p,[0,b.fixed&&b.pieces.length>3?-max(0,b.p[1]-sim.land.height(b.p[0],b.p[2])-1.3):.18+longAxis(b.pieces[0].f).size*.3,0]),[u,v,z]=project(p),d=norm(sub(b.p,sim.me.p)),t=sin(time*5)*4
+  let b=goal,p=b.place?b.p:add(b.p,[0,b.fixed&&b.pieces.length>3?-max(0,b.p[1]-sim.land.height(b.p[0],b.p[2])-1.3):.18+longAxis(b.pieces[0].f).size*.3,0]),[u,v,z]=project(p),d=norm(sub(b.p,sim.me.p)),t=sin(time*5)*4
   if(sim.aim()?.b===b)return
   if(z<.1||u<30||u>W-30||v<(tall()?205:70)||v>H-40||!tall()&&u<330&&v<165){
    let a=Math.atan2(p[0]-sim.me.p[0],-(p[2]-sim.me.p[2]))-sim.me.yaw;a=Math.atan2(sin(a),cos(a));let r=min(W,H)*.24,X_=W/2+sin(a)*r,Y_=H/2-cos(a)*r
-   c.save();c.translate(X_,Y_);c.rotate(a);c.fillStyle='#ffc56ccc';c.beginPath();c.moveTo(0,-11-t*.5);c.lineTo(9,6);c.lineTo(0,2);c.lineTo(-9,6);c.fill();c.restore();return
+   c.save();c.translate(X_,Y_);c.rotate(a);c.fillStyle=gold;c.strokeStyle='#0a1c2ccc';c.lineWidth=4;c.lineJoin='round';c.beginPath();c.moveTo(0,-15-t*.5);c.lineTo(12,8);c.lineTo(0,3);c.lineTo(-12,8);c.closePath();c.stroke();c.fill();c.restore();if(b.place)rect(X_-28,Y_+13,56,18,'#0a1c2caa',9),label(round(d)+' m',X_,Y_+22,12,gold,'center');return
   }
   let y=v-16+t;c.fillStyle='#0a1c2c88';c.beginPath();c.moveTo(u,y+3);c.lineTo(u-10,y-13);c.lineTo(u+10,y-13);c.fill();c.fillStyle=gold;c.beginPath();c.moveTo(u,y);c.lineTo(u-8,y-13);c.lineTo(u+8,y-13);c.fill();if(d>4)label(round(d)+' m',u,y-22,11,gold,'center')
  }
