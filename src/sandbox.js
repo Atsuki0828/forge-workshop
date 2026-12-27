@@ -173,7 +173,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  function walk(dt,input){
   let x=(input.right||0)-(input.left||0),z=(input.up||0)-(input.down||0),k=hypot(x,z)
   if(k>1){x/=k;z/=k}
-  let load=hand.b?clip(1-(hand.b.mass-8)/160,.45,1):1,wet=me.p[1]<-.75&&land.height(me.p[0],me.p[2])<0,v=(input.run?7.2:4.6)*load*(wet?.55:1)
+  let load=clip(1-((hand.b?hand.b.mass:0)+weigh()*.5-8)/160,.42,1),wet=me.p[1]<-.75&&land.height(me.p[0],me.p[2])<0,v=(input.run?7.2:4.6)*load*(wet?.55:1)
   let dx=(sin(me.yaw)*z+cos(me.yaw)*x)*v*dt,dz=(-cos(me.yaw)*z+sin(me.yaw)*x)*v*dt
   if(wet){me.vy+=((-1.05-me.p[1])*9-me.vy*3)*dt;if(input.jump)me.vy=2.4}
   else if(rules.creative&&input.jump){me.vy=min(9,me.vy+40*dt);me.ground=false}
@@ -191,9 +191,9 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  }
 
  // ---- looking at things
- function cast(from,dir,far=REACH){
+ function cast(from,dir,far=REACH,skip=null){
   let ray=new R.Ray(inScene(from),{x:dir[0],y:dir[1],z:dir[2]})
-  let hit=world.castRayAndGetNormal(ray,far,true,undefined,groups(PLAYER|SOLID,SOLID|LEAVES),undefined,body)
+  let hit=world.castRayAndGetNormal(ray,far,true,undefined,groups(PLAYER|SOLID,skip?SOLID:SOLID|LEAVES),undefined,body,skip?c=>{let o=owner.get(c.handle);return !o||o[0]!==skip&&o[0].fixed}:undefined)
   if(!hit)return null
   let t=hit.timeOfImpact??hit.toi,own=owner.get(hit.collider.handle)
   return {t,p:add(from,mul(dir,t)),n:[hit.normal.x,hit.normal.y,hit.normal.z],b:own?.[0]||null,i:own?own[1]:-1}
@@ -220,6 +220,24 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   let t=takeHold(b,touch,way);hand.b=b;hand.grip=t.grip;hand.way=way;hand.touch=touch;hand.stats=toolStats(b,t.grip,t.u,t.handle);mode.join=false;mode.turn=qId;swing=null
   let kinds=new Set(b.pieces.map(q=>q.m));kinds.forEach(m=>found.add(m));on('grab',{b,axe:kinds.has(0)&&(kinds.has(1)||kinds.has(2)||kinds.has(4))&&hand.stats.lever>.2})
  }
+ // ---- the belt pouch: four things to carry besides the one in the hand
+ const pouch=[0,1,2,3].map(i=>meta.pouch?.[i]||null),weigh=()=>pouch.reduce((a,x)=>a+(x?x.kg:0),0)
+ function pocket(i){
+  let b=hand.b,x=pouch[i]
+  if(me.ride||swing)return
+  if(!b&&!x)return say('持っている物を、ここにしまえます')
+  if(b){
+   if(b.pieces.some(q=>q.fu||q.T>90))return say('熱い物はしまえません')
+   if(b.mass>26)return say('大きすぎてしまえません（26 kgまで）')
+   if(weigh()-(x?x.kg:0)+b.mass>60)return say('腰袋がいっぱいです（合計60 kgまで）')
+   pouch[i]={s:packBody(b),touch:(hand.touch||O).map(milli),way:hand.way||0,kg:b.mass};release()
+  }else pouch[i]=null
+  if(x){let n=unpackBody(structuredClone(x.s));hold(n,x.touch,x.way)}
+  on('pocket');return true
+ }
+ let home=meta.home||[0,0]
+ const homeSpot=()=>[home[0],land.height(...home)+.1,home[1]]
+ function settle(){home=[me.p[0],me.p[2]];on('home');say('ここを復活地点にしました')}
  // Changes the hold: end of the handle, middle, turned round.
  function regrip(){if(!hand.b||swing)return;hold(hand.b,hand.touch||O,((hand.way||0)+1)%3);say('持ち方：'+['柄の端','柄の中ほど','逆向き'][hand.way]);return true}
  function grab(dir){
@@ -245,11 +263,30 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   }
   let n=h.b?h.n:h.n[1]>.75?Y:h.n,frame=h.b?h.at.q:qAxis(Y,-me.yaw),lone=hand.b.pieces.length===1&&isDev(hand.b.pieces[0].m)?hand.b.pieces[0]:null,point=h.p
   if(lone)frame=qMul(deviceFrame(lone.m,n,frame),qInv(lone.o||qId))
+  else frame=qMul(naturalFrame(hand.b,h,n,frame),qId)
   let q=qMul(frame,mode.turn)
   if(mode.snap&&h.b)point=snap(h)
   let back=qInv(q),all=hand.b.pieces.flatMap(x=>x.f),e=spanOf(all,qRot(back,n)),t1=perp(n),t2=cross(n,t1),sink=.012
   let c1=spanOf(all,qRot(back,t1)),c2=spanOf(all,qRot(back,t2)),off=add(mul(t1,-(c1[0]+c1[1])/2),mul(t2,-(c2[0]+c2[1])/2))
   return {h,point,n,p:add(add(point,off),mul(n,-e[0]-sink)),q}
+ }
+ // How a plain piece would naturally be set: a wheel flat on its axle, a board flat, a stick standing up, a beam lying across.
+ function naturalFrame(b,h,n,base){
+  if(b.pieces.length!==1)return base
+  let q=b.pieces[0],disc=roundOf(q),ax=longAxis(q.f),aim=null,to=n
+  if(disc&&disc.h<disc.r*1.2)aim=disc.axis
+  else{
+   let p=perp(ax.axis),c=cross(ax.axis,p),w=0,thin=1e9,dir=p,wide=0
+   for(let k=0;k<12;k++){let d=qRot(qAxis(ax.axis,k*PI/12),p),e=spanOf(q.f,d),s=e[1]-e[0];if(s<thin){thin=s;dir=d}wide=max(wide,s)}
+   if(wide>thin*2.2)aim=dir
+   else if(ax.long){
+    aim=ax.axis
+    if(h.b){let t=longAxis(h.piece.f),l=qRot(h.at.q,t.axis);if(t.long&&abs(dot(l,n))<.5&&q.V>.004)to=unit(cross(n,l))}
+   }else return base
+  }
+  // Turn the chosen axis onto its target by the shortest way, keeping the rest of the frame.
+  let from=qRot(base,aim);if(dot(from,to)<0)to=mul(to,-1)
+  let axis=cross(from,to),s=norm(axis);return s<1e-4?base:qMul(qAxis(mul(axis,1/s),Math.atan2(s,dot(from,to))),base)
  }
  // Machine parts sit with their base (or, for turning parts and rockets, their fixed end) on the surface, facing the way the player looks.
  function deviceFrame(m,n,base){
@@ -373,6 +410,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   let b=wake(h.b);read(b);q=b.pieces[h.i]
   let force=tool.power*bite(tool,q.m);q.at={...job.plane,mode:mode.cut};q.d=job.got+force
   on('hit',{p:h.p,n:h.n,m:q.m,weak:bite(tool,q.m)<.5,left:max(0,1-q.d/job.need)})
+  if(b.fixed&&q.m===0){let i=b.pieces.findIndex(x=>x.m===LEAF);if(i>=0)on('shed',{p:spotOf(b,i),few:true})}
   wearTool(tool,q.m)
   if(q.d>=job.need){
    let tree=b.pieces.some(y=>y.m===LEAF)&&b.fixed,k=poseOf(b,h.i),n=qRot(k.q,job.plane.n);b=lift(b)
@@ -388,9 +426,16 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
      if(tall)x.rb.applyTorqueImpulse({x:dir[2]*x.mass*.8,y:0,z:-dir[0]*x.mass*.8},true)
     }
    }
-   remember({before,after:parts.map(x=>x.id)});on('split',{p:h.p,m:q.m,tree})
+   remember({before,after:parts.map(x=>x.id)});on('split',{p:h.p,m:q.m,tree});if(tree)shed(b,parts)
    if(isSlime(q.m)&&!parts.some(x=>x.mob))on('kill',{p:h.p,mob:'slime'})
   }else if(b.live)shove(b,dir)
+ }
+ // A felled tree groans, sheds leaves, and sometimes the fruit that was in its crown.
+ function shed(b,parts){
+  let top=parts.find(x=>!x.fixed&&x.pieces.some(q=>q.m===LEAF));if(!top)return
+  let i=top.pieces.findIndex(q=>q.m===LEAF),p=spotOf(top,i);on('creak',{p});on('shed',{p})
+  if(top.pieces[i].pine)return
+  for(let n=0,k=wildRandom(round(b.p[0]*7),round(b.p[2]*7),5)*3.4|0;n<k;n++)place(makeBody([{m:FRUIT,f:moveFaces(lumpFaces(n+2,12,.8),v=>mul(v,.068))}],[],add(p,[n*.5-.5,-1.2,.3*n]),qId))
  }
  const solidify=x=>x.pieces[0]
  const shove=(b,dir)=>{let k=min(b.mob?b.mass*2.4:3,b.mass*(b.mob?2.4:.2));b.rb.applyImpulse({x:dir[0]*k,y:b.mob?k*.5:0,z:dir[2]*k},true)}
@@ -468,7 +513,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   return makeBody([{...b.pieces[0],f:best,at:null,d:0}],[],b.p,b.q)
  }
  function build(i){
-  let plan_=book[i],have=stock()
+  let plan_=typeof i==='object'?i:book[i],have=stock()
   if(hand.b)return say('先に、手に持っている物を置いてください')
   for(let m in plan_.need)if((have[m]||0)<plan_.need[m]*.995)return say('近くの'+matterList[m].name+'が足りません')
   let pool=supplies().sort((a,b)=>a.mass-b.mass)
@@ -483,8 +528,13 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   }
   history=[]
   let b=unpackBody(structuredClone(plan_.s));b.id=0
-  if(b.mass<=LIFT){hold(b,plan_.grip)}
-  else{let e=spanOf(b.pieces.flatMap(q=>q.f),qRot(qInv(b.q),Y)),x=me.p[0]+sin(me.yaw)*3,z=me.p[2]-cos(me.yaw)*3;b.p=[x,land.height(x,z)-e[0]+.05,z];for(let q of b.pieces)q.r=0;b.fixed=false;place(b)}
+  if(b.mass<=LIFT&&!b.pieces.some(q=>q.m===SEAT)){hold(b,plan_.grip)}
+  else{
+   // Large things stand ready in front of the player, nose away, clear of the ground on every side.
+   if(plan_.sample)b.q=qAxis(Y,-me.yaw)
+   let all=b.pieces.flatMap(q=>q.f),e=spanOf(all,qRot(qInv(b.q),Y)),f=[sin(me.yaw),0,-cos(me.yaw)],back=spanOf(all,qRot(qInv(b.q),f))[0],d=2.1-back,x=me.p[0]+f[0]*d,z=me.p[2]+f[2]*d,top=-Infinity
+   for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)top=max(top,land.height(x+i*.9,z+j*.9))
+   b.p=[x,max(top,-.3)-e[0]+.06,z];for(let q of b.pieces)q.r=0;b.fixed=false;place(b)}
   on('built')
  }
 
@@ -502,7 +552,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  }
  function rideDir(){let r=me.ride,q=r.b.pieces[r.i],k=poseOf(r.b,r.i);return qRot(k.q,qRot(q.o||qId,[0,0,-1]))}
  function rideSize(){let r=me.ride;if(r.size&&r.of===r.b)return r.size;let m=2;for(let q of r.b.pieces)m=max(m,norm(sub(q.c,r.b.pieces[r.i].c))+longAxis(q.f).size*.5);r.of=r.b;return r.size=m}
- function rideEye(){let r=me.ride,s=spotOf(r.b,r.i),d=2.6+rideSize()*1.25,f=forward(),e=add(add(s,mul(f,-d)),[0,.8+rideSize()*.22,0]);e[1]=max(e[1],land.height(e[0],e[2])+.4);return e}
+ function rideEye(){let r=me.ride,s=r.eye||spotOf(r.b,r.i),d=2.6+rideSize()*1.25,f=forward(),top=[0,.8+rideSize()*.22,0],to=add(mul(f,-d),top),hit=cast(add(s,top),unit(sub(to,top)),d,r.b);if(hit&&hit.t<d)to=add(top,mul(unit(sub(to,top)),max(1.2,hit.t-.3)));let e=add(s,to);e[1]=max(e[1],land.height(e[0],e[2])+.4);return e}
  function leave(){
   if(!me.ride)return
   let {b,i}=me.ride,s=b.rb?spotOf(b,i):b.p,f=forward(),side=[cos(me.yaw),0,sin(me.yaw)];me.ride=null
@@ -527,7 +577,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  }
  function respawn(){
   if(me.ride)leave()
-  if(hand.b)put();me.p=[0,land.height(0,0)+.1,0];me.hp=100;me.vy=0;mode.join=false;stream(true);putMe();on('respawn')
+  if(hand.b)put();me.p=homeSpot();me.hp=100;me.vy=0;mode.join=false;stream(true);putMe();on('respawn')
  }
  // Fast propellers turn a lot in one step; two half steps keep their axles true.
  function turns(q,h){if(!me.ride?.b?.joints?.length)return world.step(q,h);world.timestep=1/120;world.step(q,h);world.step(q,h);world.timestep=1/60}
@@ -539,7 +589,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   }else{gear.ctl.b=null;walk(dt,input)}
   gear.tick(dt);life.tick(dt);turns(quiet,hooks);shocks()
   if(me.ride){let b=me.ride.b;if(!b.rb){let n=bodies.get(b.id);if(n&&n.pieces[me.ride.i]?.m===SEAT)me.ride.b=n;else leave()}}
-  if(me.ride){read(me.ride.b);let l=me.ride.b.rb.linvel();me.speed=hypot(l.x,l.y,l.z)}
+  if(me.ride){read(me.ride.b);let l=me.ride.b.rb.linvel();me.speed=hypot(l.x,l.y,l.z);let r=me.ride,s=spotOf(r.b,r.i),v=[l.x,l.y,l.z];r.eye=r.eye&&norm(sub(r.eye,s))<12?add(r.eye,mul(sub(add(s,mul(v,-.05)),r.eye),min(1,dt*14))):s}
  }
  function step(dt,input={}){
   stream();time+=dt;clock+=dt;rest=min(rest+dt,.05)
@@ -561,11 +611,11 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   for(let k of keys){let r=records.get(k)||{gone:[],b:[]};out[k]={gone:r.gone,b:r.b.concat(now.get(k)||[])}}
   unsaved.clear();liveIn.clear();for(let k of now.keys())liveIn.add(k)
   if(me.ride){let s=me.p;s[1]=max(s[1],land.height(s[0],s[2]))}
-  return {chunks:out,meta:{version:1,seed:land.seed,next:nextId,p:me.p.map(milli),hp:round(me.hp),clock:round(clock),found:[...found],creative:rules.creative,peace:rules.peace,yaw:me.yaw,pitch:me.pitch,hand:hand.b?{s:packBody(hand.b),grip:hand.grip}:null,book,done}}
+  return {chunks:out,meta:{version:1,seed:land.seed,next:nextId,p:me.p.map(milli),hp:round(me.hp),clock:round(clock),found:[...found],creative:rules.creative,peace:rules.peace,yaw:me.yaw,pitch:me.pitch,hand:hand.b?{s:packBody(hand.b),grip:hand.grip}:null,book,done,pouch,home}}
  }
  stream(true);putMe();world.step()
  if(meta.hand)hold(unpackBody(meta.hand.s),meta.hand.grip)
  aim=target()
- return {regrip,land,me,hand,mode,book,done,bodies,chunks,dirty,origin:o,step,grab,put,join,detach,turn,strike,undo,register,build,spawn,stock,sit,leave,upright,setting,eat,respawn,rules,found,gear,life,poseOf,spotOf,daylight,air,gravity,explode,hurt,place,lift,pose,target,plan,pack,scenery,eye,forward,ck,
+ return {regrip,pouch,pocket,weigh,homeSpot,settle,home:()=>home,land,me,hand,mode,book,done,bodies,chunks,dirty,origin:o,step,grab,put,join,detach,turn,strike,undo,register,build,spawn,stock,sit,leave,upright,setting,eat,respawn,rules,found,gear,life,poseOf,spotOf,daylight,air,gravity,explode,hurt,place,lift,pose,target,plan,pack,scenery,eye,forward,ck,
   aim:()=>aim,swing:()=>swing,history:()=>history.length,time:()=>time,physics:world,warp(p){if(me.ride)leave();me.p=p;me.vy=0;stream(true);putMe();world.step()}}
 }

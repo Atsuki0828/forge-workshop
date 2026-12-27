@@ -31,9 +31,12 @@ const {play,qRot,add,sub,packBody}=new Function(html.split('<script>')[1].split(
    for(let i=0;i<all.length;i++)for(let j=0;j<i;j++){let p=all[i],q=all[j],ox=Math.min(p.x+p.w,q.x+q.w)-Math.max(p.x,q.x),oy=Math.min(p.y+p.h,q.y+q.h)-Math.max(p.y,q.y);assert.ok(ox<=10||oy<=10,[w,h,name,'overlap',p.t,q.t,Math.round(ox),Math.round(oy)].join())}
   }
   check('holding');press('くっつける');check('joining');press('やめる');press('置く');check('empty')
-  for(let p of ['pause','settings','help','book','confirm','title']){g.open(p);check(p)}
+  for(let p of ['pause','settings','help','book','map','confirm','title']){g.open(p);check(p)}
   g.open('');s.undo();run(1);if(!s.hand.b){let q=[...s.bodies.values()].find(b=>!b.fixed&&b.pieces[0].m===1);s.warp([q.p[0],s.land.height(q.p[0],q.p[2]+1.2)+.05,q.p[2]+1.2]);run(3);look(q.p);run(1);assert.ok(s.grab(),'take it again')}
  }
+ // Pouch: put away, take out, swap, and remember across a save.
+ g.resize(390,664);k=1;s.warp([0,s.land.height(0,-3)+.05,-3]);run(3);if(s.hand.b){press('置く')}{let q=[...s.chunks.values()].flatMap(c=>c.wild).concat([...s.bodies.values()]).filter(b=>b.pieces.length===1&&b.pieces[0].m===1&&b.mass<8&&!b.fixed)[0];s.warp([q.p[0],s.land.height(q.p[0],q.p[2]+1.2)+.05,q.p[2]+1.2]);run(3);look(q.p);run(1);assert.ok(s.grab(),'stone for the pouch')}
+ let kg=s.hand.b.mass;press('腰袋1');assert.ok(!s.hand.b&&Math.abs(s.weigh()-kg)<.01);g.save();assert.ok(packs.at(-1).meta.pouch[0]);press('腰袋1');assert.ok(s.hand.b&&!s.weigh());press('腰袋2');press('腰袋2');press('置く')
  // Driving, settings of parts, creative stock and the help pages.
  g.resize(390,664);k=1;press('メニュー');press('クリエイティブ');assert.ok(s.rules.creative);if(s.hand.b)s.put();run(2);press('素材');press('操縦席');assert.ok(s.hand.b,'seat from the stock');s.put();run(40)
  let seat=[...s.bodies.values()].find(b=>b.pieces[0].m===26);s.warp([seat.p[0],s.land.height(seat.p[0],seat.p[2]+1.5)+.05,seat.p[2]+1.5]);run(3);look(seat.p);run(1);press('乗る');assert.ok(s.me.ride)

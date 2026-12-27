@@ -1,5 +1,5 @@
 const fs=require('node:fs'),vm=require('node:vm'),read=f=>fs.readFileSync(f,'utf8')
-const src=read('data/materials.js')+'\n'+read('data/treatment.js')+'\n'+['core','process','toolpath','seam','heat','mechanics','strength','circuit','world','shape','render','gizmo','help','touch','wild','assets','models','fx','view3d','audio','adventure','matter','terra','nature','machines','sandbox','scene','play','game'].map(n=>'src/'+n+'.js').map(read).join('\n')
+const src=read('data/materials.js')+'\n'+read('data/treatment.js')+'\n'+['core','process','toolpath','seam','heat','mechanics','strength','circuit','world','shape','render','gizmo','help','touch','wild','assets','models','fx','view3d','audio','adventure','matter','terra','nature','machines','samples','sandbox','scene','play','game'].map(n=>'src/'+n+'.js').map(read).join('\n')
 for(const f of fs.readdirSync('tests').filter(x=>x.endsWith('.js')).sort())vm.runInNewContext(src+'\n'+read('tests/'+f),{console,structuredClone,assert:require('node:assert/strict'),performance},{filename:f})
 fs.mkdirSync('build',{recursive:true})
 // Images dropped into assets/ are listed in the page; three.js is inlined so the game needs no network.

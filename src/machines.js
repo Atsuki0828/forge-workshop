@@ -64,7 +64,7 @@ function machines(S){
    if(q.mo===7){J=-clip(w*.25,-14,14)*dt;q.out=abs(J/dt*w)*.85}
    else{let lv=level(b,q,right,ax);q.lv=lv;
     // Wheels: keep the slip small so the tyres hold.
-    if(mine&&abs(dot(ax,right))>.5){let v=A.rb.linvel(),r=j.r||(j.r=max(.1,...B.list.flatMap(i=>b.pieces[i].f.flatMap(f=>f.p.map(p=>{let d=sub(p,j.p);return norm(sub(d,mul(j.axis,dot(d,j.axis))))})))));top=min(top,hypot(v.x,v.z)/r+9)}if(lv){J=clip((top*lv-w)*j.I*.5,-limit*abs(lv)*dt,limit*abs(lv)*dt);if(q.m===ENGINE&&q.T&&!rules.creative)q.T-=min(q.T-S.warmth(),abs(J/dt*w)*dt*.0035)}else if(mine)J=clip(-w*j.I*.25,-60*dt,60*dt)}
+    if(mine&&abs(dot(ax,right))>.5){let v=A.rb.linvel(),r=j.r||(j.r=max(.1,...B.list.flatMap(i=>b.pieces[i].f.flatMap(f=>f.p.map(p=>{let d=sub(p,j.p);return norm(sub(d,mul(j.axis,dot(d,j.axis))))})))));top=min(top,hypot(v.x,v.z)/r+13)}if(lv){J=clip((top*lv-w)*j.I*.5,-limit*abs(lv)*dt,limit*abs(lv)*dt);if(q.m===ENGINE&&q.T&&!rules.creative)q.T-=min(q.T-S.warmth(),abs(J/dt*w)*dt*.0035)}else if(mine)J=clip(-w*j.I*.25,-60*dt,60*dt)}
    // Turning through thin mounts must not shake light parts to pieces.
    if(J){B.rb.applyTorqueImpulse(vec(mul(ax,J)),true);if(!A.fixed)A.rb.applyTorqueImpulse(vec(mul(ax,-J)),true)}
   }
@@ -190,12 +190,13 @@ function machines(S){
   if(t.y>1900){let e=exp(-dt*(t.y-1900)/900);k.rb.setLinvel(vec(mul(arr(k.rb.linvel()),e)),true)}
   if(!windy)return
   let rho=S.air(t.y),com=arr(k.rb.worldCom()),water=low&&wetV>0,hits=[],stiff=0
+  if(k.disc===undefined)k.disc=k.list.every(i=>roundOf(b.pieces[i])) // plain wheels are not propellers
   if(!k.I){let c0=mul(k.list.reduce((s,i)=>add(s,mul(b.pieces[i].c,b.pieces[i].mass)),O),1/k.m);k.I=max(.01,k.list.reduce((s,i)=>{let d=norm(sub(b.pieces[i].c,c0)),z=longAxis(b.pieces[i].f).size;return s+b.pieces[i].mass*(d*d*.6+z*z*.07)},0))}
   for(let [c,n,a] of skin(b,k)){
    let rn=qRot(q,n),at=add(o,qRot(q,c)),arm=sub(at,com),v=add(l,cross(w,arm)),vn=dot(v,rn);if(vn<=.02)continue
    let under=water&&at[1]<0&&land.height(at[0]+base[0],at[2]+base[2])<0,s=norm(v),lever=cross(arm,rn)
    // Pressure grows with speed times the speed into the face: a tilted plate lifts, a flat one drags.
-   let g=(under?145:rho*(1.2+18*(1-vn/s)**2)*1)*a*s,boost=!under&&spin>18&&b.isle.length>1&&norm(cross(w,arm))>speed*1.4?PROP:1
+   let g=(under?145:rho*(1.2+18*(1-vn/s)**2)*1)*a*s,boost=!under&&!k.disc&&spin>18&&b.isle.length>1&&norm(cross(w,arm))>speed*1.4?PROP:1
    hits.push([rn,arm,g*vn,boost]);stiff+=g*(1/(b.isle.length>1?b.mass:k.m)+dot(lever,lever)/k.I)
   }
   // Dividing by the total stiffness keeps an explicit step from overshooting, whatever the shape.
@@ -241,11 +242,22 @@ function machines(S){
   if(ctl.b?.rb)steady(ctl.b,dt)
   if(net)netClock=0
  }
+ // Why a vehicle will not go, in the player's words.
+ function trouble(b){
+  if(b.pieces.some(q=>q.m===ROCKET&&(q.mo||0)!==6)&&(rules.creative||b.pieces.some(q=>q.m===ROCKET&&q.e>0)))return ''
+  let turn=b.joints.map(j=>b.pieces[j.dev]),mot=b.pieces.filter(q=>q.m===MOTOR&&q.mo!==7),eng=b.pieces.filter(q=>q.m===ENGINE),slime=b.slimes.length
+  if(b.isle.some(k=>k.fixed))return '地面に固定されています。「切り離す」で外してください'
+  if(!mot.length&&!eng.length)return slime||b.pieces.some(q=>q.m===CORE)?'':b.pieces.some(q=>q.m===ROCKET)?'ロケットの燃料がありません。轟石で叩いて補給':'動力がありません。モーターか熱エンジンを付けてください'
+  if(!turn.some(q=>q.m!==BEARING))return 'オレンジの面に車輪が付いていません'
+  if(mot.length&&!mot.some(q=>q.pw>0)&&!eng.length)return b.pieces.some(q=>q.m===BATTERY||q.m===SOLAR)?(b.pieces.some(q=>q.m===BATTERY&&q.e>0)?'モーターまで電気が届いていません。鉄でつないでください':'電気が切れています。太陽電池で充電してください'):'モーターに電気がありません。バッテリーを鉄でつないでください'
+  if(eng.length&&!mot.some(q=>q.pw>0)&&!eng.some(q=>(q.T||0)>S.warmth()+60))return 'エンジンが冷えています。たき火のそばで熱してください'
+  return ''
+ }
  // Figures for the driver.
  function gauge(b){
   let g={e:0,cap:0,fuel:0,rockets:0,heat:0,engines:0}
   for(let q of b.pieces){if(q.m===BATTERY){g.e+=q.e||0;g.cap+=devFull[BATTERY]}if(q.m===ROCKET){g.fuel+=q.e||0;g.rockets++}if(q.m===ENGINE){g.engines++;g.heat=max(g.heat,q.T||0)}}
   return g
  }
- return {tick,ctl,gauge,wire,electric}
+ return {tick,ctl,trouble,gauge,wire,electric}
 }

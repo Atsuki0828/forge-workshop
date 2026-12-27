@@ -55,6 +55,10 @@ function soundKit(){
   if(kind==='thump'){tone(sfx,'sine',110,44,t,.17,.42);hiss(sfx,t,.12,.16,'lowpass',600,140)}
   if(kind==='swing')hiss(sfx,t,.2,.1,'bandpass',500,1500)
   if(kind==='rustle')hiss(sfx,t,.28,.2,'highpass',2600,4600)
+  if(kind==='chirp'){let f=2300+Math.random()*1700,n=2+Math.floor(Math.random()*4);for(let i=0;i<n;i++)tone(sfx,'sine',f*(1+Math.random()*.12),f*(1.12+Math.random()*.2),t+i*(.09+Math.random()*.03),.06,.022)}
+  if(kind==='cricket')for(let i=0;i<5;i++)tone(sfx,'sine',4300,4200,t+i*.045,.025,.012)
+  if(kind==='splash'){hiss(sfx,t,.4,.32,'bandpass',900,2600);hiss(sfx,t+.08,.35,.16,'highpass',2500,4200)}
+  if(kind==='creak'){tone(sfx,'sawtooth',95,62,t,.55,.09);tone(sfx,'sawtooth',140,88,t+.18,.5,.06);hiss(sfx,t+.3,.9,.2,'highpass',1800,3600)}
   if(kind==='ignite')hiss(sfx,t,.7,.3,'lowpass',500,1800)
   if(kind==='blast'){hiss(sfx,t,1.1,.8,'lowpass',2600,60);tone(sfx,'sine',95,26,t,.8,.8)}
   if(kind==='fizz')hiss(sfx,t,.6,.16,'highpass',3500,6500)

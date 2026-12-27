@@ -1,7 +1,7 @@
 // Fire, metal, vehicles, flight, circuits and creatures, all with the real physics engine.
 const fs=require('node:fs'),assert=require('node:assert/strict'),read=f=>fs.readFileSync(f,'utf8')
 new Function(read('vendor/rapier.min.js')).call(globalThis)
-const A=new Function(['core','wild','matter','terra','nature','machines','sandbox'].map(n=>read('src/'+n+'.js')).join('\n')+';return {sandbox,makeBody,makeDevice,movePiece,block,prism,qAxis,qId,qMul,qRot,add,sub,mul,norm,X,Y,Z,O,PI,spanOf,packBody,unpackBody,lumpFaces,moveFaces,BEARING,ENGINE,MOTOR,BATTERY,SOLAR,SWITCH,GATE,LAMP,SEAT,ROCKET,CORE,FRUIT,HAY,BLUE,RED,GREEN,YELLOW,ACID,matterList,toolStats}')()
+const A=new Function(['core','wild','matter','terra','nature','machines','samples','sandbox'].map(n=>read('src/'+n+'.js')).join('\n')+';return {sandbox,makeBody,makeDevice,movePiece,block,prism,qAxis,qId,qMul,qRot,add,sub,mul,norm,X,Y,Z,O,PI,spanOf,packBody,unpackBody,lumpFaces,moveFaces,BEARING,ENGINE,MOTOR,BATTERY,SOLAR,SWITCH,GATE,LAMP,SEAT,ROCKET,CORE,FRUIT,HAY,BLUE,RED,GREEN,YELLOW,ACID,matterList,sampleBook,assemble,toolStats,takeHold,toolName}')()
 const {makeBody,makeDevice,movePiece,block,prism,qAxis,qId,qRot,add,sub,mul,norm,X,Y,Z,O,PI}=A
 // kit([ [piece, position, rotation, parentIndex, contact point] ... ])
 const kit=(list,at)=>{let P=[],L=[];list.forEach(([q,p,r,parent,c],i)=>{P.push(movePiece({...q},r||qId,p));if(parent!==undefined)L.push({a:parent,b:i,p:c})});return makeBody(P,L,at,qId)}
@@ -147,6 +147,27 @@ const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
    s.life.light(b,0);return s.saw('explode')[0][1].k
   }
   assert.equal(strength(A.YELLOW),strength(1));assert.ok(strength(A.ACID)>strength(A.YELLOW))
+ }
+ if(pick('samples')){
+  let go={熱エンジン車:12,電気自動車:20,プロペラ飛行機:60,ロケット台:0,いかだ:0}
+  for(let p of A.sampleBook()){
+   let s=make({creative:true},true),[x,z]=plain(s);s.me.yaw=0;s.run(.3);s.build(p);
+   if(s.hand.b){assert.ok(!(p.name in go),p.name+' is held');assert.ok(s.hand.stats.handle>=0&&s.hand.stats.power>30,p.name+' is a proper tool');continue}
+   let b=[...s.bodies.values()].find(b=>b.pieces.length===p.parts);assert.ok(b,p.name+' stands in one piece');s.run(2);b=[...s.bodies.values()].find(q=>q.id===b.id);assert.ok(b&&b.pieces.length===p.parts,p.name+' does not fall apart');assert.ok(qRot(b.q,Y)[1]>.9,p.name+' stands upright')
+   if(p.name==='いかだ')continue
+   if(p.name==='熱エンジン車'){board(s,b);assert.ok(/冷え/.test(s.gear.trouble(s.me.ride.b)),'says the engine is cold');for(let q of s.me.ride.b.pieces)if(q.m===A.ENGINE)q.T=600}else board(s,b)
+   assert.equal(s.gear.trouble(s.me.ride.b),'',p.name+' reports no trouble');let a=s.me.p.slice(),top=0;s.run(9,{up:1,jump:p.name==='ロケット台'||p.name==='プロペラ飛行機'?1:0},()=>top=Math.max(top,s.me.p[1]-a[1]));let d=Math.hypot(s.me.p[0]-a[0],s.me.p[2]-a[2]);console.log('  sample',p.name,'moved',d.toFixed(0)+' m','rose',top.toFixed(0)+' m');assert.ok(d>=go[p.name],p.name+' goes');if(p.name==='ロケット台')assert.ok(top>100);if(p.name==='プロペラ飛行機')assert.ok(top>2,'takes off')
+  }
+ }
+ if(pick('grip')){
+  // Wherever a tool is touched, the hand closes round the free end of its handle and the head leads the blow.
+  let lump=(a,b,c)=>A.moveFaces(A.lumpFaces(5,13,.74),v=>[v[0]*a,v[1]*b,v[2]*c]),h=(l,r=.024)=>solid(0,prism(6,r,r,l)),K=(...l)=>kit(l.map(([m,f,p],i)=>[solid(m,f),p,qId,i?0:undefined,p]),[0,0,0])
+  let cases={石斧:K([0,h(.9).f,O],[1,lump(.13,.09,.05),[.05,.4,0]]),鉄ハンマー:K([0,h(.8).f,O],[4,block(.2,.1,.1),[0,.4,0]]),鉄剣:K([0,h(.22,.02).f,O],[4,block(.06,.7,.02),[0,.45,0]]),石槍:K([0,h(1.6,.02).f,O],[1,prism(4,.04,.004,.22),[0,.9,0]])}
+  for(let [name,b] of Object.entries(cases))for(let t of [[0,.4,.02],[.02,0,0],[0,-.3,0]]){
+   let g=A.takeHold(b,sub(t,b.pieces[0].c)),s=A.toolStats(b,g.grip,g.u,g.handle),q=b.pieces[0],e=A.spanOf(q.f,Y);assert.equal(g.handle,0,name+' handle');assert.ok(g.u[1]>.99,name+' head up');assert.ok(Math.abs(g.grip[1]-e[0])<.16,name+' held at the end '+g.grip);assert.ok(Math.hypot(g.grip[0]-q.c[0],g.grip[2]-q.c[2])<.01,name+' on the axis');assert.equal(s.piece,1,name+' head strikes');if(name==='石斧')assert.ok(s.dir[0]>.3,'blade side leads '+s.dir);assert.equal(A.toolName(b,s),name)}
+  // Turned upside down in the world it is still held by the handle.
+  let up=cases['石斧'],flip=A.unpackBody(A.packBody(up));for(let q of flip.pieces)movePiece(q,qAxis(X,2.4),O);let g=A.takeHold(flip,O);assert.equal(g.handle,0);assert.ok(A.toolStats(flip,g.grip,g.u,g.handle).piece===1)
+  console.log('  grips and tool names OK')
  }
  if(pick('guard')){
   let A2=k=>{let s=make({peace:false},true),m=s.land.landmarks(0,0).find(m=>m.guard===k);return [s,m]},of=(s,k)=>s.life.mobs().filter(b=>b.mob===k)

@@ -39,7 +39,7 @@ function play(canvas,host,R){
  const hint=()=>hints.find(h=>!sim.done[h[0]])
  function event(kind,o){
   view.event(kind,o)
-  const s={hit:o?.m===0?'chop':'clink',thud:'thump',split:'crack',leaf:'rustle',swing:'swing',join:'pop',detach:'pop',grab:'pop',put:'thump',throw:'swing',undo:'click',land:'thump',snap:'crack',worn:'crack',built:'pop',book:'loot',ignite:'ignite',explode:'blast',steam:o&&Math.random()<.2?'fizz':'',spark:'spark',forge:'forge',beam:'beam',hop:'hop',fuse:'fuse',eat:'eat',hurt:'hurt',switch:'switch',smelt:'loot',coat:'pop',grow:'loot',sit:'pop',kill:'loot',respawn:'win'}[kind]
+  const s={hit:o?.m===0?'chop':'clink',thud:'thump',split:'crack',leaf:'rustle',shed:'rustle',creak:'creak',swing:'swing',join:'pop',detach:'pop',grab:'pop',put:'thump',throw:'swing',undo:'click',land:'thump',snap:'crack',worn:'crack',built:'pop',book:'loot',ignite:'ignite',explode:'blast',steam:o&&Math.random()<.2?'fizz':'',spark:'spark',forge:'forge',beam:'beam',hop:'hop',fuse:'fuse',eat:'eat',hurt:'hurt',switch:'switch',smelt:'loot',coat:'pop',grow:'loot',sit:'pop',pocket:'pop',home:'loot',kill:'loot',respawn:'win'}[kind]
   let away=o?.p&&sim?norm(sub(o.p,sim.me.p)):0
   if(away>40&&kind!=='explode')return
   if(s)audio?.play(s)
@@ -124,6 +124,7 @@ function play(canvas,host,R){
    seat:()=>{path([[-6,-9],[-6,3],[6,3],[6,9]]);path([[-6,3],[-6,9]])},
    eat:()=>{arc(0,2,7,0,7);path([[0,-5],[3,-10]])},
    flip:()=>{arc(0,3,8,PI,0);head(9,3,H_);path([[-9,9],[9,9]])},
+   map:()=>{path([[-9,-7],[-3,-9],[3,-6],[9,-8],[9,7],[3,9],[-3,6],[-9,8]],1);path([[-3,-9],[-3,6]]);path([[3,-6],[3,9]])},
    book:()=>{path([[-9,-8],[9,-8],[9,8],[-9,8]],1);path([[-5,-3],[2,-3],[2,3],[-5,3]],1);path([[5,-3],[5,3]])}
   }
   d[name]?.();c.restore()
@@ -145,6 +146,54 @@ function play(canvas,host,R){
   let t=m.name+' '+(far<1000?round(far)+'m':(far/1000).toFixed(1)+'km')+(m.h-me.p[1]>25?' 上空':''),w=measureText(t,11.5)+38,a=Math.atan2(m.x-me.p[0],-(m.z-me.p[2]))-me.yaw,x=inL+10,y=T+62
   rect(x,y,w,24,'#0d2436b8',12);c.save();c.translate(x+15,y+12);c.rotate(a);c.fillStyle='#8fd8ff';c.beginPath();c.moveTo(0,-7);c.lineTo(5,5);c.lineTo(0,2.5);c.lineTo(-5,5);c.fill();c.restore();label(t,x+27,y+12,11.5,'#cfeaff');return 30
  }
+ // A small flat-shaded picture of a thing, for the pouch and the blueprints.
+ const thumbs=new WeakMap()
+ function thumb(s,x,y,w){
+  if(!host.canvas)return
+  let cv=thumbs.get(s)
+  if(!cv){
+   cv=host.canvas(96,96);thumbs.set(s,cv);let g=cv.getContext('2d'),b=unpackBody(structuredClone(s)),view_=qMul(qAxis(X,.45),qAxis(Y,.7)),polys=[],lo=[1e9,1e9],hi=[-1e9,-1e9]
+   let ax=longAxis(b.pieces.reduce((a,q)=>longAxis(q.f).size>longAxis(a.f).size?q:a,b.pieces[0]).f),tilt=ax.long?(()=>{let d=unit([.62,.78,0]),c=cross(ax.axis,d),k=norm(c),a=Math.atan2(k,dot(ax.axis,d));return k>1e-4?qAxis(mul(c,1/k),a):qId})():view_
+   if(ax.long)tilt=qMul(qAxis(unit([.62,.78,0]),.6),tilt)
+   for(let q of b.pieces)for(let {p,k} of q.f){let n=qRot(tilt,faceOut(p));if(n[2]<=0)continue;let v=p.map(a=>qRot(tilt,a));v.forEach(a=>{for(let i of [0,1]){lo[i]=min(lo[i],a[i]);hi[i]=max(hi[i],a[i])}});polys.push([mean(v)[2],v,n,isDev(q.m)?0x7f93a6:(k?matterList[q.m].core:matterList[q.m].skin)[1],q.m])}
+   polys.sort((a,b)=>a[0]-b[0]);let size=max(hi[0]-lo[0],hi[1]-lo[1],.01),k=84/size,base={0:[.72,.52,.4],1:[.75,.78,.82]}
+   for(let [,v,n,hex,m] of polys){
+    let l=.55+.5*max(0,n[0]*-.35+n[1]*.7+n[2]*.55),t=base[m]||[1,1,1],c3=[hex>>16&255,hex>>8&255,hex&255].map((u,i)=>round(min(255,u*l*t[i])))
+    g.fillStyle=g.strokeStyle='rgb('+c3+')';g.lineWidth=.8;g.beginPath();v.forEach((a,i)=>{let X_=48+(a[0]-(lo[0]+hi[0])/2)*k,Y_=48-(a[1]-(lo[1]+hi[1])/2)*k;i?g.lineTo(X_,Y_):g.moveTo(X_,Y_)});g.closePath();g.fill();g.stroke()
+   }
+  }
+  c.drawImage(cv,x,y,w,w)
+ }
+ function slots(L,Rt,D){
+  let n=4,w=compact()?40:42,g=5,x=compact()?(L+150+Rt-160)/2-(n*(w+g)-g)/2:L+10,y=compact()?D-w-8:D-172-w
+  sim.pouch.forEach((s,i)=>{let X=x+i*(w+g);rect(X,y,w,w,s?'#17384ee8':'#0d243699',10,s?'#ffffff44':'#ffffff1c');if(s)thumb(s.s,X+3,y+3,w-6);else label('＋',X+w/2,y+w/2,15,'#ffffff44','center');if(!host.touch)label(i+1,X+7,y+8,9.5,muted);hit.push({t:'腰袋'+(i+1),x:X,y,w,h:w,fn:()=>sim.pocket(i)})})
+ }
+ // Points at the thing the current hint talks about.
+ let goal=null,goalAt=0
+ function seek(){
+  let k=hint()?.[0];if(!k||!set.hint)return null
+  let hb=sim.hand.b,has=(b,m)=>b.pieces.some(q=>q.m===m),one=(b,m)=>b.pieces.length===1&&b.pieces[0].m===m&&!b.pieces[0].r,test={
+   stone:b=>one(b,1)&&b.mass<9,chip:b=>one(b,1)&&(!hb||has(hb,1)?b.mass>9:b.mass<9),
+   axe:b=>hb&&has(hb,0)&&!has(hb,1)?one(b,1)&&b.mass<9:hb?one(b,0)&&b.mass<4:one(b,1)&&b.mass<6,
+   grip:b=>!b.fixed&&has(b,0)&&has(b,1),tree:b=>b.fixed&&has(b,LEAF),plank:b=>!b.fixed&&has(b,0)&&b.mass>12&&!hb?.pieces.every(q=>q.m===0),
+   fire:b=>hb&&has(hb,3)?one(b,HAY)||false:one(b,3)&&b.mass<30,iron:b=>one(b,2),forge:b=>has(b,4)&&b.pieces.some(q=>q.T>650),eat:b=>one(b,FRUIT)
+  }[k];if(!test)return null
+  let best=null,far=60
+  let look_=b=>{let d=norm(sub(b.p,sim.me.p));if(d<far&&b!==hb&&!b.mob&&test(b)){far=d;best=b}}
+  for(let b of sim.bodies.values())look_(b);for(let c_ of sim.chunks.values())c_.wild.forEach(look_)
+  return best
+ }
+ function pointer(){
+  if(time>goalAt){goalAt=time+.4;goal=seek()}
+  if(!goal)return
+  let b=goal,p=add(b.p,[0,b.fixed&&b.pieces.length>3?-max(0,b.p[1]-sim.land.height(b.p[0],b.p[2])-1.3):.18+longAxis(b.pieces[0].f).size*.3,0]),[u,v,z]=project(p),d=norm(sub(b.p,sim.me.p)),t=sin(time*5)*4
+  if(sim.aim()?.b===b)return
+  if(z<.1||u<30||u>W-30||v<(tall()?205:70)||v>H-40||!tall()&&u<330&&v<165){
+   let a=Math.atan2(p[0]-sim.me.p[0],-(p[2]-sim.me.p[2]))-sim.me.yaw;a=Math.atan2(sin(a),cos(a));let r=min(W,H)*.24,X_=W/2+sin(a)*r,Y_=H/2-cos(a)*r
+   c.save();c.translate(X_,Y_);c.rotate(a);c.fillStyle='#ffc56ccc';c.beginPath();c.moveTo(0,-11-t*.5);c.lineTo(9,6);c.lineTo(0,2);c.lineTo(-9,6);c.fill();c.restore();return
+  }
+  let y=v-16+t;c.fillStyle='#0a1c2c88';c.beginPath();c.moveTo(u,y+3);c.lineTo(u-10,y-13);c.lineTo(u+10,y-13);c.fill();c.fillStyle=gold;c.beginPath();c.moveTo(u,y);c.lineTo(u-8,y-13);c.lineTo(u+8,y-13);c.fill();if(d>4)label(round(d)+' m',u,y-22,11,gold,'center')
+ }
  function stick(L,D){
   if(!host.touch)return
   let j=[...touches.values()].find(v=>v.type==='joy'),run=j&&hypot(j.dx,j.dy)>.97
@@ -155,6 +204,7 @@ function play(canvas,host,R){
   let me=sim.me,r=me.ride,g=sim.gear.gauge(r.b),h=max(0,me.p[1]-max(0,sim.land.height(me.p[0],me.p[2]))),X=Rt-58,Y=D-64,y=T+66+way(Rt,T)
   let rows=[['速さ',round(me.speed*3.6)+' km/h'],['高さ',round(h)+' m']];if(g.cap)rows.push(['電気',round(g.e/g.cap*100)+'%']);if(g.rockets)rows.push(['燃料',sim.rules.creative?'∞':round(g.fuel)+' 秒']);if(g.engines)rows.push(['エンジン',round(g.heat||sim.land.warmth(me.p[0],me.p[2]))+'℃'])
   rect(L+10,y,136,14+rows.length*19,'#0d2436c8',13);rows.forEach(([a,b],i)=>{label(a,L+22,y+17+i*19,11.5,muted);label(b,L+134,y+17+i*19,13,paper,'right')})
+  let bad=me.speed<1.5&&sim.gear.trouble(r.b);if(bad){let ww=min(W-L-(W-Rt)-24,320),l=wrap(bad,ww-24,12.5),y_=H/2-90;rect(W/2-ww/2,y_,ww,16+l.length*18,'#3a1f1ae8',13,'#ffb08a55');l.forEach((t,i)=>label(t,W/2,y_+17+i*18,12.5,'#ffd9b0','center',ww-16))}
   if(h>8&&me.speed>4&&!g.rockets)doneStep('fly');if(me.p[1]>1200&&!sim.done.space){doneStep('space');say('宇宙に到達しました！')}
   if(g.cap&&me.speed>2)doneStep('power')
   knob('上昇','jump',X,Y,38,'jump',!!keys.jump);knob('降りる','close',X-78,Y+12,28,()=>sim.leave());knob('起こす','flip',X,Y-80,27,()=>sim.upright())
@@ -171,18 +221,18 @@ function play(canvas,host,R){
  function hud(ghost,plan){
   let L=inL,T=inT,Rt=right(),D=base(),me=sim.me,b=sim.hand.b,m=sim.mode,h=sim.aim(),land=sim.land,x=me.p[0],z=me.p[2]
   // place, warmth and the way home
-  let away=hypot(x,z),text=land.biomeNames[land.biome(x,z)]+'  '+land.warmth(x,z)+'℃',w=measureText(text,12.5)+(away>25?104:24)
-  rect(L+10,T+10,w,30,'#0d2436cc',15);label(text,L+22,T+25,12.5)
+  let hm=sim.home(),hx=x-hm[0],hz=z-hm[1],away=hypot(hx,hz),text=land.biomeNames[land.biome(x,z)]+'  '+land.warmth(x,z)+'℃',w=measureText(text,12.5)+(away>25?104:24)
+  w+=20;rect(L+10,T+10,w,30,'#0d2436cc',15);label(text,L+22,T+25,12.5);{let k=sim.daylight(),X_=L+(away>25?w-82:w-6),Y_=T+25;if(k>.4){disc(X_,Y_,5,gold);c.strokeStyle=gold;c.lineWidth=1.6;for(let i=0;i<8;i++){let a=i*PI/4;c.beginPath();c.moveTo(X_+cos(a)*7,Y_+sin(a)*7);c.lineTo(X_+cos(a)*9,Y_+sin(a)*9);c.stroke()}}else{disc(X_,Y_,6.5,'#cfe0f5');disc(X_+3,Y_-2.5,5.5,'#0d2436')}}
   if(away>25){
-   let a=Math.atan2(-x,z)-me.yaw,X=L+w-62
+   let a=Math.atan2(-hx,hz)-me.yaw,X=L+w-62
    c.save();c.translate(X,T+25);c.rotate(a);c.fillStyle=gold;c.beginPath();c.moveTo(0,-8);c.lineTo(5.5,6);c.lineTo(0,3);c.lineTo(-5.5,6);c.fill();c.restore();label((away<1000?round(away)+' m':(away/1000).toFixed(1)+' km'),X+13,T+25,11.5,gold)
   }
   // health
-  if(!sim.rules.creative){let ww=min(150,Rt-L-190);rect(L+10,T+44,ww,12,'#0d2436cc',6);rect(L+11,T+45,max(8,(ww-2)*me.hp/100),10,me.hp<35?red:mint,5)}
+  if(!sim.rules.creative){let ww=min(130,Rt-L-190);rect(L+10,T+44,ww,12,'#0d2436cc',6);rect(L+11,T+45,max(8,(ww-2)*me.hp/100),10,me.hp<35?red:mint,5)}
   else label('クリエイティブ',L+14,T+51,11,gold)
-  knob('メニュー','menu',Rt-32,T+32,23,()=>open_('pause'));knob('設計図','book',Rt-84,T+32,23,()=>open_('book'))
+  knob('メニュー','menu',Rt-32,T+32,23,()=>open_('pause'));knob('地図','map',Rt-84,T+32,23,()=>open_('map'));knob('設計図','book',Rt-136,T+32,23,()=>open_('book'))
   if(me.ride)return drive(L,T,Rt,D)
-  if(sim.rules.creative)knob('素材','grab',Rt-136,T+32,23,()=>open_('stock'));else if(sim.history())knob('1手戻す','undo',Rt-136,T+32,23,()=>sim.undo())
+  if(sim.rules.creative)knob('素材','grab',Rt-32,T+86,23,()=>open_('stock'));else if(sim.history())knob('1手戻す','undo',Rt-32,T+86,23,()=>sim.undo())
   let y=T+64+way(Rt,T),step=set.hint&&hint()
   if(step){
    let ww=min(compact()?300:330,Rt-L-20),lines=wrap(step[1],ww-26,12.5)
@@ -190,10 +240,11 @@ function play(canvas,host,R){
   }
   if(b&&!m.join){
    let s=sim.hand.stats,ww=min(260,Rt-L-20),off=norm(sub(O,sim.hand.grip))
-   rect(L+10,y,ww,42,'#0d2436c0',13);label(nameOf(b)+'  '+kg(b.mass),L+22,y+13,12,paper,'left',ww-24)
-   label('威力 '+round(s.power)+'　1振り '+s.time.toFixed(1)+'秒　'+(b.pieces[0].T>50||b.pieces[0].fu?round(max(...b.pieces.map(q=>q.T||0)))+'℃':'重心まで '+round(off*100)+'cm'),L+22,y+30,11,mint,'left',ww-24)
-   let q=b.pieces[s.piece],k=(q.w||0)/wearLimit(q);if(k>.5)rect(L+ww-46,y+9,44*(1-k),6,k>.8?red:gold,3)
+   rect(L+10,y,ww,42,'#0d2436c0',13);if(b.pieces.length>1||sim.hand.stats.handle>=0)btn('持ち替え',L+ww-56,y+6,60,30,()=>sim.regrip(),false,11);label(nameOf(b)+'  '+kg(b.mass),L+22,y+13,12,paper,'left',ww-84)
+   label('威力 '+round(s.power)+'　1振り '+s.time.toFixed(1)+'秒　'+(b.pieces[0].T>50||b.pieces[0].fu?round(max(...b.pieces.map(q=>q.T||0)))+'℃':'重心まで '+round(off*100)+'cm'),L+22,y+30,11,mint,'left',ww-84)
+   let q=b.pieces[s.piece],k=(q.w||0)/wearLimit(q);if(k>.5)rect(L+22,y+38,(ww-90)*(1-k),3,k>.8?red:gold,1.5)
   }
+  pointer();slots(L,Rt,D)
   // crosshair and what it points at
   let cx=W/2,cy=H/2
   ringAt(cx,cy,9,h?.b?'#ffc56c':'#ffffffaa',2);disc(cx,cy,1.8,'#fff')
@@ -235,6 +286,7 @@ function play(canvas,host,R){
    let t=(host.locked?.()?'':'クリックで操作開始 ・ ')+'WASD 移動 ・ Shift 走る ・ 左クリック 持つ／振る／決定 ・ 右クリック 置く ・ E くっつける ・ R T G 回す ・ C 切る向き ・ X 切り離す ・ F 乗る・設定 ・ Z 戻す',ww=min(W-280,measureText(t,12)+28)
    rect(L+10,D-42,ww,30,'#0d2436b8',15);label(t,L+24,D-27,12,paper,'left',ww-28)
   }
+  if(me.hp<30&&!sim.rules.creative){let g=c.createRadialGradient(W/2,H/2,min(W,H)*.4,W/2,H/2,max(W,H)*.7);g.addColorStop(0,'#c8202000');g.addColorStop(1,'rgba(200,32,32,'+(.22+.12*sin(time*5)).toFixed(2)+')');c.fillStyle=g;c.fillRect(0,0,W,H)}
   if(sim.time()-me.hurt<.5){let g=c.createRadialGradient(W/2,H/2,min(W,H)*.35,W/2,H/2,max(W,H)*.7);g.addColorStop(0,'#ff3c2800');g.addColorStop(1,'rgba(255,60,40,'+(.55*(1-(sim.time()-me.hurt)*2)).toFixed(2)+')');c.fillStyle=g;c.fillRect(0,0,W,H)}
   if(me.wet){c.fillStyle='#1d8fa833';c.fillRect(0,0,W,H)}
  }
@@ -244,9 +296,9 @@ function play(canvas,host,R){
  function card(w,h){c.fillStyle='#06162480';c.fillRect(0,0,W,H);w=min(right()-inL-20,w);h=min(base()-inT-16,h);let x=(inL+right()-w)/2,y=(inT+base()-h)/2;rect(x,y,w,h,'#0f2638f8',20,'#ffffff22');return [x,y,w,h]}
  function list(items,x,y,w,h,cols){let rows=Math.ceil(items.length/cols),r=min(54,h/rows),cw=(w-(cols-1)*8)/cols;items.forEach(([t,fn,on],i)=>btn(t,x+(i%cols)*(cw+8),y+floor(i/cols)*r,cw,r-7,fn,on,13.5))}
  function pause(){
-  let cols=H<560?2:1,[x,y,w,h]=card(cols>1?560:400,cols>1?330:540)
+  let cols=H<560?2:1,[x,y,w,h]=card(cols>1?560:400,cols>1?330:580)
   label('メニュー',x+18,y+28,19);label(saveFail?'この端末では保存できません':'自動で保存されます',x+18,y+54,12,saveFail?red:muted)
-  list([['ゲームに戻る',()=>open_(''),true],[sim.rules.creative?'通常モードにする':'クリエイティブモードにする',()=>{sim.rules.creative=!sim.rules.creative;sim.me.hp=100;say(sim.rules.creative?'ダメージなし、素材と設計図が無料、ジャンプ長押しで上昇':'通常モードに戻りました');open_('')},sim.rules.creative],[sim.rules.peace?'敵：出ない':'敵：出る',()=>{sim.rules.peace=!sim.rules.peace}],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['拠点（風車）へ帰る',()=>{sim.warp([0,sim.land.height(0,0)+.1,0]);wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
+  list([['ゲームに戻る',()=>open_(''),true],[sim.rules.creative?'通常モードにする':'クリエイティブモードにする',()=>{sim.rules.creative=!sim.rules.creative;sim.me.hp=100;say(sim.rules.creative?'ダメージなし、素材と設計図が無料、ジャンプ長押しで上昇':'通常モードに戻りました');open_('')},sim.rules.creative],[sim.rules.peace?'敵：出ない':'敵：出る',()=>{sim.rules.peace=!sim.rules.peace}],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['地図',()=>open_('map')],['復活地点へ帰る',()=>{sim.warp(sim.homeSpot());wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
  }
  function settings(){
   let [x,y,w,h]=card(420,540),X=x+14,b=w-28,step=(h-52)/10.2
@@ -271,21 +323,56 @@ function play(canvas,host,R){
   label((leaf+1)+' / '+all.length,x+w-18,y+28,12,muted,'right')
   btn('次のページ',x+14,y+h-48,w/2-18,38,()=>{leaf=(leaf+1)%all.length});btn('閉じる',x+w/2+4,y+h-48,w/2-18,38,()=>open_(back==='title'?'title':''),true)
  }
+ let shelf=0,samples=null
  function book(){
-  let [x,y,w,h]=card(480,560),b=sim.hand.b,have=sim.stock(),each=compact()?2:max(1,floor((h-172)/84)),pages=max(1,Math.ceil(sim.book.length/each));leaf=min(leaf,pages-1)
-  label('設計図',x+18,y+28,19);label('近く（9m以内）に落ちている素材を使って組み立てます',x+18,y+51,11.5,muted,'left',w-36)
-  btn(b?'手に持っている物を登録':'物を手に持つと登録できます',x+14,y+66,w-28,40,()=>{if(sim.register())leaf=99},!!b,14,!b)
-  sim.book.slice(leaf*each,leaf*each+each).forEach((p,i)=>{
-   let n=leaf*each+i,Y=y+116+i*84,ok=true
-   rect(x+14,Y,w-28,76,'#17344a',12)
-   label(p.name+'　'+p.parts+'部品　'+kg(p.mass),x+26,Y+17,13.5,paper,'left',w-160)
-   let X=x+26;for(let m in p.need){let g=(have[m]||0)>=p.need[m]*.999;ok=ok&&g;let t=matterList[m].name+' '+(p.need[m]*matterList[m].rho).toFixed(1)+'/'+((have[m]||0)*matterList[m].rho).toFixed(1)+'kg';label(t,X,Y+38+(X>x+w-190?0:0),11.5,g?mint:red,'left',w-60);X+=measureText(t,11.5)+12}
-   label(ok?'材料がそろっています':'必要量／近くの量',x+26,Y+58,11,ok?gold:muted)
-   btn('作る',x+w-132,Y+34,62,34,()=>{sim.build(n);if(sim.hand.b||ok)open_('')},ok,14,!ok);btn('消す',x+w-66,Y+34,44,34,()=>{sim.book.splice(n,1);save()},false,12)
+  let [x,y,w,h]=card(480,580),b=sim.hand.b,have=sim.stock(),head=compact()?92:150,each=max(1,floor((h-head-56)/84)),list=shelf?(samples||(samples=sampleBook())):sim.book,pages=max(1,Math.ceil(list.length/each));leaf=min(leaf,pages-1)
+  label('設計図',x+18,y+26,18)
+  btn('自分の設計図',x+w-246,y+10,114,32,()=>{shelf=0;leaf=0},!shelf,12.5);btn('見本',x+w-126,y+10,112,32,()=>{shelf=1;leaf=0},!!shelf,12.5)
+  label(shelf?'材料が近く（9m以内）にあれば、そのまま作れます':'近く（9m以内）に落ちている素材を使って組み立てます',x+18,y+56,11,muted,'left',w-36)
+  if(!shelf&&!compact())btn(b?'手に持っている物を登録':'物を手に持つと登録できます',x+14,y+68,w-28,38,()=>{if(sim.register(b&&nameOf(b).slice(0,14)+' '+(sim.book.length+1)))leaf=99},!!b,14,!b)
+  else if(shelf&&!compact())wrap('作ってから分解したり、部品を足したりできます。素材を集めずに試すなら、メニューからクリエイティブモードへ。',w-36,11.5).forEach((t,i)=>label(t,x+18,y+78+i*17,11.5,paper,'left',w-36))
+  list.slice(leaf*each,leaf*each+each).forEach((p,i)=>{
+   let n=leaf*each+i,Y=y+head-22+i*84,ok=true,X=x+90,free=sim.rules.creative
+   rect(x+14,Y,w-28,76,'#17344a',12);thumb(p.s,x+20,Y+8,60)
+   label(p.name+'　'+p.parts+'部品　'+kg(p.mass),X,Y+16,13.5,paper,'left',w-110)
+   if(p.note)label(p.note,X,Y+34,11,gold,'left',w-(shelf?170:240))
+   let col=[],line=0,y0=Y+(p.note?51:38);for(let m in p.need){let g=(have[m]||0)>=p.need[m]*.995,unit_=isDev(+m)?p.need[m]/solid(devShape[m]()).V:0,t=matterList[m].name+(unit_?'×'+round(unit_):' '+(p.need[m]*matterList[m].rho).toFixed(p.need[m]*matterList[m].rho<10?1:0)+'kg'),ww=measureText(t,10.5)+9;ok=ok&&g;if(X+ww>x+w-(shelf?84:140)&&line<1){X=x+90;line++}if(X+ww<x+w-14)label(t,X,y0+line*14,10.5,g||free?mint:'#ff9a88');X+=ww}
+   btn('作る',x+w-(shelf?76:132),Y+34,62,34,()=>{sim.build(shelf?p:n);if(ok)open_('')},ok,14,!ok);if(!shelf)btn('消す',x+w-66,Y+34,44,34,()=>{sim.book.splice(n,1);save()},false,12)
   })
-  if(!sim.book.length)label('まだ設計図がありません',x+w/2,y+150,13,muted,'center')
-  if(pages>1){btn('‹',x+14,y+h-50,50,38,()=>{leaf=(leaf+pages-1)%pages});btn('›',x+w-64,y+h-50,50,38,()=>{leaf=(leaf+1)%pages});btn('閉じる',x+72,y+h-50,w-144,38,()=>open_(''),true)}
-  else btn('閉じる',x+14,y+h-50,w-28,38,()=>open_(''),true)
+  if(!list.length)label('まだ設計図がありません。「見本」も使えます',x+w/2,y+head+20,13,muted,'center')
+  let by=y+h-48
+  if(compact()&&!shelf&&b)btn('手の物を登録',x+72,by,110,38,()=>{if(sim.register(b&&nameOf(b).slice(0,14)+' '+(sim.book.length+1)))leaf=99},false,12)
+  if(pages>1){btn('‹',x+14,by,50,38,()=>{leaf=(leaf+pages-1)%pages});btn('›',x+w-64,by,50,38,()=>{leaf=(leaf+1)%pages});let q=compact()&&!shelf&&b?190:72;btn('閉じる',x+q,by,w-72-q,38,()=>open_(''),true)}
+  else{let q=compact()&&!shelf&&b?190:14;btn('閉じる',x+q,by,w-14-q,38,()=>open_(''),true)}
+ }
+ // ---- map: the land around, places seen from afar, home
+ let chart=null,span=320
+ function map(){
+  let wide=W>H,cw=min(560,right()-inL-20),[x,y,w,h]=card(560,wide?600:cw+104),me=sim.me,side=wide?h-24:min(w-28,h-128),X=wide?x+12:x+(w-side)/2,Y=wide?y+12:y+44,key=[span,round(me.p[0]/40),round(me.p[2]/40)].join()
+  if(!wide)label('地図',x+18,y+24,18);else label('地図',X+side+18,y+26,18);label('一辺 '+(span*2<1000?span*2+' m':(span*2/1000).toFixed(1)+' km'),x+w-18,wide?y+52:y+25,11.5,muted,'right')
+  if(host.canvas&&(!chart||chart.key!==key)){
+   let n=72,cv=host.canvas(n,n),g=cv.getContext('2d'),d=g.createImageData(n,n),cx=round(me.p[0]/40)*40,cz=round(me.p[2]/40)*40,tones=[[134,186,84],[226,186,116],[232,240,246],[72,134,86],[122,88,82]]
+   for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+    let u=cx+(i/n-.5)*2*span,v=cz+(j/n-.5)*2*span,H_=sim.land.height(u,v),e=(sim.land.height(u-6,v-6)-H_)*.035,q=(j*n+i)*4,o=[0,0,0]
+    if(H_<0)o=[52,150,178].map(a=>a*clip(1+H_*.05,.6,1));else sim.land.climate(u,v).forEach((k,b)=>{for(let a=0;a<3;a++)o[a]+=tones[b][a]*k})
+    for(let a=0;a<3;a++)d.data[q+a]=clip(o[a]*(H_<0?1:clip(1-e,.62,1.3)),0,255);d.data[q+3]=255
+   }
+   g.putImageData(d,0,0);chart={key,cv,cx,cz}
+  }
+  c.save();c.beginPath();c.roundRect(X,Y,side,side,14);c.clip();c.imageSmoothingEnabled=true;if(chart)c.drawImage(chart.cv,X,Y,side,side);else rect(X,Y,side,side,'#3c6a4a',0)
+  let ox=chart?.cx??me.p[0],oz=chart?.cz??me.p[2],at=(u,v)=>[X+side/2+(u-ox)/span*side/2,Y+side/2+(v-oz)/span*side/2]
+  let taken=[]
+  for(let m of sim.land.landmarks(me.p[0],me.p[2]).slice().sort((a,b)=>hypot(a.x-me.p[0],a.z-me.p[2])-hypot(b.x-me.p[0],b.z-me.p[2]))){
+   if(m.kind==='space')continue
+   let [u,v]=at(m.x,m.z);if(u<X-6||u>X+side+6||v<Y-6||v>Y+side+6)continue
+   let seen=(sim.done.seen||[]).includes(m.cx+','+m.cz),col={wreck:'#ffc56c',ruin:m.guard?'#ff8a72':'#e8dcc0',factory:'#ff5a4a',sky:'#9fe4ff'}[m.kind]
+   disc(u,v,7,'#0d2436');disc(u,v,5,col);if(seen)ringAt(u,v,8.5,mint,2);let t=m.name+(seen?' ✓':''),ww=measureText(t,10.5)+10,lx=clip(u-ww/2,X+4,X+side-ww-4);if(v+26>Y+side||taken.some(q=>abs(q[0]+q[2]/2-lx-ww/2)<(q[2]+ww)/2+2&&abs(q[1]-v)<18))continue;taken.push([lx,v,ww]);rect(lx,v+9,ww,16,'#0d2436c8',8);label(t,lx+ww/2,v+17.5,10.5,paper,'center')
+  }
+  let hm=sim.home(),[u,v]=at(...hm);rect(u-6,v-3,12,9,paper,2);c.fillStyle=red;c.beginPath();c.moveTo(u-9,v-2);c.lineTo(u,v-11);c.lineTo(u+9,v-2);c.fill()
+  let [a,b]=at(me.p[0],me.p[2]);c.translate(a,b);c.rotate(me.yaw);c.fillStyle='#fff';c.strokeStyle=navy;c.lineWidth=2.5;c.beginPath();c.moveTo(0,-11);c.lineTo(8,8);c.lineTo(0,4);c.lineTo(-8,8);c.closePath();c.stroke();c.fill();c.restore()
+  let more=()=>{span=min(480,span*1.5)},less=()=>{span=max(95,span/1.5)},here=()=>{sim.settle();save()}
+  if(wide){let bx=X+side+16,bw=x+w-bx-14,by=y+h-4*42-6;btn('広く',bx,by,bw,36,more,false,13,span>=480);btn('近く',bx,by+42,bw,36,less,false,13,span<=100);btn('ここを復活地点に',bx,by+84,bw,36,here,false,12);btn('閉じる',bx,by+126,bw,36,()=>open_(''),true)}
+  else{let by=y+h-78,bw=(w-42)/3;btn('広く',x+14,by,bw,32,more,false,13,span>=480);btn('近く',x+21+bw,by,bw,32,less,false,13,span<=100);btn('ここを復活地点に',x+28+bw*2,by,bw,32,here,false,12);btn('閉じる',x+14,y+h-41,w-28,32,()=>open_(''),true)}
  }
  let shape='block',sheet=0
  function stockPage(){
@@ -312,7 +399,7 @@ function play(canvas,host,R){
   let w=min(290,W-60),y=base()-(compact()?112:182)
   btn(resumed?'つづきから':'はじめる',(W-w)/2,y,w,56,()=>open_(''),true,18);btn('設定',(W-w)/2,y+66,w/2-4,40,()=>{back='title';open_('settings')});btn('遊び方',W/2+4,y+66,w/2-4,40,()=>{back='title';open_('help')})
  }
- const pages={pause,settings,help,book,confirm:confirm_,stock:stockPage,title}
+ const pages={map,pause,settings,help,book,confirm:confirm_,stock:stockPage,title}
 
  function frame(dt){
   time+=dt;hit=[];shake*=exp(-dt*6)
@@ -323,7 +410,9 @@ function play(canvas,host,R){
    if(keys.swing&&!sim.me.ride)sim.strike()
    if(sim.me.ride&&sim.me.speed>2&&!looking&&time-lookAt>1.6){let r=sim.me.ride,l=r.b.rb?.linvel();if(l&&hypot(l.x,l.z)>2.5){let a=Math.atan2(l.x,-l.z)-sim.me.yaw;a=Math.atan2(sin(a),cos(a));if(abs(a)<2.2)sim.me.yaw+=a*min(1,dt*1.8)}}
    if(time>saveAt){save();saveAt=time+5}
-   if(sim.me.ground&&sim.me.speed>1&&!sim.me.ride){bob+=dt*sim.me.speed*1.7;if(floor(bob/PI)!==stepAt){stepAt=floor(bob/PI);audio?.play('step')}}
+   if(sim.me.ground&&sim.me.speed>1&&!sim.me.ride){bob+=dt*sim.me.speed*1.7;if(floor(bob/PI)!==stepAt){stepAt=floor(bob/PI);audio?.play('step');if(sim.me.speed>5.5)view.event('run',{p:sim.me.p})}}
+   if(sim.me.wet!==wasWet){wasWet=sim.me.wet;audio?.play('splash');view.event('splash',{p:[sim.me.p[0],.05,sim.me.p[2]]})}
+   if((chirp-=dt)<0){let day=sim.daylight(),b=sim.land.biome(sim.me.p[0],sim.me.p[2]),low=sim.me.p[1]<sim.land.height(sim.me.p[0],sim.me.p[2])+40;chirp=day>.4?1.5+Math.random()*5:.5+Math.random()*.7;if(low&&(b===0||b===3))audio?.play(day>.4?'chirp':'cricket')}
   }
   let ghost=!page&&m.join?sim.pose():null,plan=!page&&sim.hand.b&&!m.join&&!sim.me.ride&&!sim.swing()?sim.plan(sim.aim()):null
   let eye=sim.eye(),yaw=sim.me.yaw,pitch=sim.me.pitch,lift=set.shake&&!page&&!sim.me.ride?sin(bob)*.028*min(1,sim.me.speed/4):0
@@ -336,12 +425,12 @@ function play(canvas,host,R){
   messages=messages.filter(e=>time<e.end)
   if(messages.length&&page!=='title'){
    let t=messages.at(-1).msg,from=0,to=W;if(!page&&compact()){from=inL+150;to=right()-150}
-   let lines=wrap(t,min(330,to-from-40),13),w=max(...lines.map(l=>measureText(l,13)))+30,h=16+lines.length*18,y=page?base()-h-8:compact()?base()-h-8:H/2-120-h/2,mid=(from+to)/2
+   let lines=wrap(t,min(330,to-from-40),13),w=max(...lines.map(l=>measureText(l,13)))+30,h=16+lines.length*18,y=page?base()-h-8:compact()?base()-h-56:H/2-120-h/2,mid=(from+to)/2
    rect(mid-w/2,y,w,h,'#0b2034ee',15,'#7be6d355');lines.forEach((l,i)=>label(l,mid,y+17+i*18,13,mint,'center',w-14))
   }
  }
  // ---- input. down/move/up take visible pixels
- let battleAt=-1,lookAt=-9,looking=false
+ let chirp=2,wasWet=false,battleAt=-1,lookAt=-9,looking=false
  function look(dx,dy,k){lookAt=time;sim.me.yaw+=dx*k*(set.flipX?-1:1);sim.me.pitch=clip(sim.me.pitch+dy*k*(set.flipY?-1:1),-1.45,1.45)}
  function down(id,x,y){
   audio?.unlock();x/=fitK;y/=fitK
@@ -385,6 +474,7 @@ function play(canvas,host,R){
   if(page==='title'){if(k==='enter')open_('');return}
   if(k==='escape')return open_(page?'':'pause')
   if(k==='b')return open_(page?'':'book')
+  if(k==='m')return open_(page?'':'map')
   if(page)return
   let m=sim.mode
   if(k==='f'){if(sim.me.ride)sim.leave();else if(!sim.sit())sim.setting()}
@@ -394,6 +484,8 @@ function play(canvas,host,R){
   if(k==='c')m.cut=1-m.cut
   if(k==='x')sim.detach()
   if(k==='z')sim.undo()
+  if(k>='1'&&k<='4')sim.pocket(+k-1)
+  if(k==='h')sim.regrip()
   if(m.join){if(k==='r')sim.turn('y');if(k==='t')sim.turn('x');if(k==='g')sim.turn('z');if(k==='v')m.snap=!m.snap}
  }
  resize(canvas.width,canvas.height)

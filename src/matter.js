@@ -264,7 +264,8 @@ function toolStats(b,grip,u,handle=-1){
  // A pointed end is driven straight ahead like a spear.
  if(heads.length||handle>=0){
   let hit=lead.reduce((a,i)=>spanOf(b.pieces[i].f,u)[1]>spanOf(b.pieces[a].f,u)[1]?i:a,lead[0]),top=spanOf(b.pieces[hit].f,u)[1],ring=crossRing(b.pieces[hit].f,u,top-.012),area=ring?polyArea(ring):.0001,sharp=clip((.0016/area)**.45,.45,2.3),power=E*.8*sharp*(.25+matterList[b.pieces[hit].m].hard)
-  if(reach>.6&&power>best.power*1.25)best={...best,power,sharp,area,piece:hit,thrust:true}
+  let e=spanOf(b.pieces[hit].f,u),body=crossRing(b.pieces[hit].f,u,(e[0]+e[1])/2),point=body&&area<polyArea(body)*.45
+  if(point&&reach>.6&&power>best.power*1.25)best={...best,power,sharp,area,piece:hit,thrust:true}
  }
  return {...best,u,E,w,time:.26+2.1/w,reach,I,lever:L,handle,hard:matterList[b.pieces[best.piece].m].hard}
 }

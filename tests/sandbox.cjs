@@ -2,7 +2,7 @@
 const fs=require('node:fs'),assert=require('node:assert/strict')
 const read=f=>fs.readFileSync(f,'utf8')
 new Function(read('vendor/rapier.min.js')).call(globalThis)
-const api=new Function(['core','wild','matter','terra','nature','machines','sandbox'].map(n=>read('src/'+n+'.js')).join('\n')+';return {sandbox,terra,toolStats,extent:spanOf,add,sub,mul,norm,qRot,packBody,LEAF,bodyMass}')()
+const api=new Function(['core','wild','matter','terra','nature','machines','samples','sandbox'].map(n=>read('src/'+n+'.js')).join('\n')+';return {sandbox,terra,toolStats,extent:spanOf,add,sub,mul,norm,qRot,packBody,LEAF,bodyMass}')()
 const {sandbox,sub,norm,add,mul,qRot,LEAF}=api
 ;(async()=>{
  await RAPIER.init()

@@ -29,7 +29,7 @@ function sceneView(canvas,options={}){
   }`}))
  sky.renderOrder=-10;sky.frustumCulled=false;scene.add(sky)
  textures.load('sky_day',img=>{let t=new T.Texture(img);t.colorSpace=T.SRGBColorSpace;t.wrapS=t.wrapT=T.MirroredRepeatWrapping;t.needsUpdate=true;skyU.map.value=t;skyU.mapOn.value=1})
- const far=new T.Group();scene.add(far)
+ const far=new T.Group(),puffs=[];scene.add(far)
  {
   for(let ring of [0,1])for(let i=0;i<20;i++){
    let a=(i+ring*.5)*PI*2/20+wildRandom(i,ring,31)*.2,r=ring?1230:1040,h=(ring?210:120)+wildRandom(i,ring,32)*(ring?130:100),w=h*(1.05+wildRandom(i,ring,33)*.6)
@@ -45,7 +45,7 @@ function sceneView(canvas,options={}){
   let mat=new T.SpriteMaterial({map:textures.get('cloud'),transparent:true,opacity:.9,fog:false,depthWrite:false})
   for(let i=0;i<16;i++){
    let s=new T.Sprite(mat),r=520+wildRandom(i,41)*420,a=i*2.4,w=170+wildRandom(i,42)*190
-   s.position.set(cos(a)*r,190+wildRandom(i,43)*170,sin(a)*r);s.scale.set(w,w*.5,1);far.add(s)
+   s.position.set(cos(a)*r,190+wildRandom(i,43)*170,sin(a)*r);s.scale.set(w,w*.5,1);s.userData=[r,a];puffs.push(s);far.add(s)
   }
  }
 
@@ -369,6 +369,21 @@ function sceneView(canvas,options={}){
   lastLook=l
  }
 
+ // ---- a few birds that wheel over green land by day
+ const birds=Array.from({length:7},(_,i)=>{
+  let g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute([0,0,-.35, 0,0,.3, -.9,.1,.05, 0,0,-.35, .9,.1,.05, 0,0,.3],3))
+  let m=new T.Mesh(g,new T.MeshBasicMaterial({color:0x2b3a4a,side:T.DoubleSide}));m.frustumCulled=false;scene.add(m);return m})
+ let nest=[0,0],nestAt=-99
+ function flock(){
+  let me=sim.me.p,b=sim.land.biome(me[0],me[2]),show=(b===0||b===3)&&sim.daylight()>.35&&me[1]<150
+  if(time-nestAt>50||hypot(me[0]-nest[0],me[2]-nest[1])>170){nestAt=time;nest=[me[0]+(Math.random()-.5)*70,me[2]-20-Math.random()*50]}
+  birds.forEach((m,i)=>{
+   m.visible=show;if(!show)return
+   let a=time*(.21+i*.008)+i*.36,r=24+i*2.6+sin(time*.3+i)*4,y=max(0,sim.land.height(nest[0],nest[1]))+19+i*.9+sin(time*.5+i*2)*2,flap=sin(time*(8+i*.4)+i)*.42*(sin(time*.35+i)>-.2?1:.15),p=m.geometry.attributes.position
+   p.setY(2,.05+flap);p.setY(4,.05+flap);p.needsUpdate=true
+   m.position.set(nest[0]+cos(a)*r-base_[0],y,nest[1]+sin(a)*r-base_[2]);m.rotation.set(0,-a-PI,.25);m.scale.setScalar(.62)
+  })
+ }
  // ---- fire, beams, jets and lamps
  const lamps=[0,1,2].map(()=>{let l=new T.PointLight(0xff9a3c,0,9,1.6);scene.add(l);return l})
  const boltGeo=kit.ball(.07,8,6),boltMat=new T.MeshBasicMaterial({color:0xff7a66}),boltPool=Array.from({length:14},()=>{let m=new T.Mesh(boltGeo,boltMat);m.visible=false;scene.add(m);return m})
@@ -424,6 +439,9 @@ function sceneView(canvas,options={}){
   if(kind==='steam'&&set.dust&&Math.random()<.3)fx.smoke(p,.15,0xffffff,.3)
   if((kind==='smelt'||kind==='coat'||kind==='grow')&&set.muzzle)fx.hit(p,0xffe27a,.5)
   if(kind==='kill'&&set.muzzle)fx.scraps(p,14,o.mob==='slime'?[0x5aa8ff,0x9accff]:[0xd8483a,0x22303c],3,.06)
+  if(kind==='shed'&&set.muzzle)for(let i=0;i<(o.few?1:4);i++)fx.scraps([p[0]+(Math.random()-.5)*2,p[1]-.3,p[2]+(Math.random()-.5)*2],o.few?5:12,[0x7fbf3f,0x4f9a45,0xa8d050],1.1,.07)
+  if(kind==='run'&&set.dust)fx.dust(p,0xc0a47c,3,.16)
+  if(kind==='splash')for(let i=0;i<6;i++)fx.smoke(add(p,[(Math.random()-.5)*.8,0,(Math.random()-.5)*.8]),.16,0xe8fbff,.5)
   if(kind==='leaf'&&set.muzzle)fx.scraps(p,26,[0x7fbf3f,0x4f9a45,0xa8d050],2.4,.09)
   if(kind==='join'&&set.muzzle){fx.hit(p,0x5ee6e0,.4);fx.scraps(p,8,[0x5ee6e0,0xffffff],1.6,.025)}
   if((kind==='land'||kind==='snap')&&set.dust)for(let i=0;i<5;i++)fx.dust(p,0xb89a70,5,.5)
@@ -437,6 +455,8 @@ function sceneView(canvas,options={}){
   camera.aspect=W/H;camera.fov=cam.fov;camera.updateProjectionMatrix()
   camera.position.set(cam.eye[0]-base_[0],cam.eye[1],cam.eye[2]-base_[2]);camera.quaternion.setFromEuler(new T.Euler(cam.pitch,-cam.yaw,cam.roll||0,'YXZ'));cam.q=camera.quaternion
   let todo=tilesAround(info.budget||1)
+  for(let s of puffs){let [r,a]=s.userData;s.position.x=cos(a+time*.0035)*r;s.position.z=sin(a+time*.0035)*r}
+  flock(dt)
   far.position.set(camera.position.x,0,camera.position.z);sky.position.copy(camera.position)
   water.position.set(camera.position.x,0,camera.position.z);waterU.time.value=time;wind.value=time
   let snap=52/ (set.quality==='low'?1024:2048)*8,sx=round(camera.position.x/snap)*snap,sz=round(camera.position.z/snap)*snap
