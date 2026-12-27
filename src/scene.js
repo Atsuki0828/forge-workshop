@@ -292,8 +292,17 @@ function sceneView(canvas,options={}){
  function meshOf(b,only){let m=new T.Mesh(soup([b],null,only),solidMat);m.castShadow=m.receiveShadow=true;scene.add(m);return m}
  function toss(e){for(let m of e.list){scene.remove(m);m.geometry.dispose()}}
  const setPose=(m,p,q)=>{m.position.set(p[0]-base_[0],p[1],p[2]-base_[2]);m.quaternion.set(...q)}
+ const H_PI=PI/2
  let heldMesh=null,heldFor=null,heldRev=0
- const glove=new T.Mesh(kit.build().add(kit.ball(.062,10,8),0xf08a2e,[0,0,0],O,[1,.85,1.1]).add(kit.cyl(.045,.055,.2,10),0x22384a,[.02,-.03,.13],[1.45,0,0]).done(),new T.MeshLambertMaterial({vertexColors:true}));glove.visible=false;scene.add(glove)
+ // The arm: a gloved fist at the origin, its sleeve running back along +Z.
+ const glove=new T.Mesh((()=>{
+  let b=kit.build(),skin=0xe08a3c,seam=0xb5642a,cloth=0x2c4a63,trim=0xeee6d2
+  b.add(kit.rbox(.105,.085,.1,.032),skin,[0,0,.005])
+  for(let i=0;i<4;i++)b.add(kit.rbox(.023,.092,.05,.011),skin,[-.039+i*.026,-.002,-.045])
+  b.add(kit.rbox(.034,.032,.082,.014),seam,[-.05,.034,-.012],[.1,.5,0])
+  b.add(kit.cyl(.046,.052,.06,12),trim,[0,0,.08],[H_PI,0,0]).add(kit.cyl(.052,.075,.46,12),cloth,[0,0,.33],[H_PI,0,0])
+  return b.done()
+ })(),new T.MeshLambertMaterial({vertexColors:true}));glove.visible=false;glove.frustumCulled=false;scene.add(glove)
  const lineGeo=new T.BufferGeometry();lineGeo.setAttribute('position',new T.BufferAttribute(new Float32Array(96*3),3))
  const line=(col)=>{let g=lineGeo.clone(),m=new T.LineSegments(g,new T.LineBasicMaterial({color:col,depthTest:false,transparent:true,opacity:.95}));m.frustumCulled=false;m.renderOrder=20;scene.add(m);return m}
  const cutLine=line(0xffc56c),glowPlane=new T.Mesh(new T.BufferGeometry(),new T.MeshBasicMaterial({color:0xffb347,transparent:true,opacity:.34,side:T.DoubleSide,depthTest:false,depthWrite:false}));glowPlane.frustumCulled=false;glowPlane.renderOrder=19;scene.add(glowPlane)
@@ -311,18 +320,53 @@ function sceneView(canvas,options={}){
   let P=[];for(let i=2;i<w.length;i++)P.push(...w[0],...w[i-1],...w[i])
   glowPlane.geometry.dispose();glowPlane.geometry=new T.BufferGeometry();glowPlane.geometry.setAttribute('position',new T.Float32BufferAttribute(P,3))
  }
- // Grip, handle and edge directions in camera space, moved through the blow.
- function heldPose(cam){
-  let b=sim.hand.b,s=sim.hand.stats,sw=sim.swing(),size=b.pieces.reduce((a,q)=>max(a,...q.f.flatMap(f=>f.p.map(v=>norm(sub(v,sim.hand.grip))))),0)
-  let slim=W<H,bulky=b.mass>26||size>1.35,k=0
-  if(sw){let t=sw.t/sw.time;k=t<.3?-ease(0,.3,t)*.75:t<.55?-.75+ease(.3,.52,t)*2.35:1.6*(1-ease(.55,1,t))}
-  let at=bulky?[0,-.95,-1.5-min(1.3,size*.5)]:[slim?.23:.42,s.lever?-.5:-.4,slim?-.86:-.84]
-  let U=unit(bulky?[1,.12,-.1]:[slim?.06:-.04,.78,-.62]),F=unit(sub([-.18,-.3,-1],mul(U,dot([-.18,-.3,-1],U))))
-  let c=cos(-k),n=sin(-k),tilt=v=>[v[0],v[1]*c-v[2]*n,v[1]*n+v[2]*c]
-  U=tilt(U);F=tilt(F);at=add(at,[-.1*max(0,k),.06*max(0,-k)-.02*k,-.3*max(0,k)])
-  let u=s.u,f=unit(sub(s.dir,mul(u,dot(s.dir,u)))),A=qBasis(U,F,cross(U,F)),B=qBasis(u,f,cross(u,f)),q=qMul(A,qInv(B)),cq=[cam.q.x,cam.q.y,cam.q.z,cam.q.w]
-  let Qw=qMul(cq,q),grip=add(cam.eye,qRot(cq,at))
-  return {q:Qw,p:sub(grip,qRot(Qw,sim.hand.grip)),grip,cq,bulky}
+ // ---- the held thing. Poses are in camera space: x right, y up, -z ahead.
+ // A blow is one turn about a fixed axle, set so the head meets the crosshair at the moment of impact.
+ const turnAbout=(v,n,a)=>qRot(qAxis(n,a),v),blend=(a,b,k)=>add(mul(a,1-k),mul(b,k))
+ const slerp=(a,b,k)=>{let d=a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3],s=d<0?-1:1;return qNorm(a.map((v,i)=>v*(1-k)+b[i]*s*k))}
+ let sway=[0,0],lastLook=null,raise=1,heldSize=0,heldKey=null
+ function heldPose(cam,dt){
+  let b=sim.hand.b,s=sim.hand.stats,sw=sim.swing(),slim=W<H
+  if(heldKey!==s){heldKey=s;raise=heldFor===b?.55:0;heldSize=0;for(let q of b.pieces)for(let f of q.f)for(let v of f.p)heldSize=max(heldSize,norm(sub(v,sim.hand.grip)))}
+  raise=min(1,raise+dt*4.5)
+  let bulky=b.mass>48||s.handle<0&&heldSize>.42||s.handle>=0&&s.lever<=.12&&heldSize>.6,wand=s.lever>.12&&!bulky
+  // How far through the blow: -1 drawn back, 0 impact, above 0 follow-through.
+  let t=sw?sw.t/sw.time:1,phase=0,active=0
+  if(sw){
+   active=t<.3?ease(0,.3,t):t<.62?1:1-ease(.62,1,t)
+   phase=t<.36?-ease(0,.34,t):t<.5?-1+((t-.36)/.14)**1.7:sw.struck?(t<.56?-.05*sin((t-.5)/.06*PI):-.1*ease(.56,.75,t)):ease(.5,.64,t)*.42
+  }
+  let at,U,F
+  if(wand){
+   let hit=[slim?.12:.2,-.3,-.58],aim_=unit(sub([0,-.02,-(1+s.reach*.5)],hit)),down=unit(sub([-.42,-1,-.12],mul(aim_,dot([-.42,-1,-.12],aim_)))),axle=cross(aim_,down),a=phase*(phase<0?1.12:.9)
+   let rest=[slim?.25:.4,-.43,slim?-.74:-.72],back=[slim?.26:.42,-.16,-.62],Ur=unit([slim?-.16:-.2,.86,-.5]),Fr=unit(sub([-.3,-.35,-1],mul(Ur,dot([-.3,-.35,-1],Ur))))
+   let Us=turnAbout(aim_,axle,a),Fs=turnAbout(down,axle,a),k=active,from=qBasis(Ur,Fr,cross(Ur,Fr)),to=qBasis(Us,Fs,cross(Us,Fs)),q=slerp(from,to,k)
+   U=qRot(q,X);F=qRot(q,Y);at=blend(rest,phase<0?blend(hit,back,-phase):add(hit,[-.12*phase,-.3*phase,.05]),k)
+   if(s.thrust){
+    // Couched low along the forearm, then driven at the crosshair.
+    let low=[slim?.2:.32,-.36,-.6],pull=[slim?.24:.36,-.32,-.3],stab=[slim?.1:.16,-.24,-1],Ut=p=>unit(sub([0,0,-(1.2+s.reach)],p)),p=phase<0?blend(stab,pull,-phase):add(stab,[0,-.04*phase,-.1*phase]);at=blend(low,p,k);U=blend(unit(sub([slim?.02:.05,.12,-(1+s.reach)],low)),Ut(p),k);U=unit(U);F=unit(sub([0,-1,0],mul(U,-U[1])))
+   }
+  }else if(!bulky){
+   // A stone in the fist: drawn back past the ear and driven straight ahead.
+   let rest=[slim?.22:.36,-.34,-.78],back=[slim?.24:.4,-.14,-.6],hit=[.05,-.1,-1.02],k=active
+   at=blend(rest,phase<0?blend(hit,back,-phase):add(hit,[-.05*phase,-.12*phase,0]),k);U=unit([-.1,1,-.15-.5*phase*k]);F=unit(sub([-.1,-.1,-1],mul(U,dot([-.1,-.1,-1],U))))
+  }else{
+   // Too big for one hand: carried in front, heaved up and brought down.
+   let d=1.25+min(1.3,heldSize*.55),k=active;at=blend([0,-.62-min(.4,heldSize*.18),-d],phase<0?[0,-.35*(1+phase)+.3*-phase,-d+.25*-phase]:[0,-.35-.3*phase,-d-.35],k)
+   U=unit([1,.1,-.08]);let a=-.9*(phase<0?phase:phase*.6)*k;F=unit([0,-sin(a+.3),-cos(a+.3)]);F=unit(sub(F,mul(U,dot(F,U))))
+  }
+  // The arm lags a little behind the eyes, bobs with the steps, and comes up from below when something new is taken.
+  let step=min(1,sim.me.speed/5)*(sim.me.ground?1:.2)*(1-active)*(set.shake?1:.35),w=time*8.6
+  at=add(at,[sway[0]+cos(w*.5)*.014*step,sway[1]-abs(sin(w*.5))*.02*step-(1-ease(0,1,raise))*.5+sin(time*1.6)*.004,0])
+  let u=s.u,f=unit(sub(s.dir,mul(u,dot(s.dir,u)))),A=qBasis(U,F,cross(U,F)),B=qBasis(u,f,cross(u,f)),cq=[cam.q.x,cam.q.y,cam.q.z,cam.q.w]
+  let Qw=qMul(cq,qMul(A,qInv(B))),grip=add(cam.eye,qRot(cq,at)),elbow=slim?[.42,-1,.1]:[.72,-.95,.05],z=unit(sub(elbow,at)),x=wand?unit(sub(U,mul(z,dot(U,z)))):unit(sub(X,mul(z,dot(X,z))))
+  // Fingers close around the handle; round a stone the palm sits behind it.
+  let palm=wand?at:add(at,mul(z,min(.12,heldSize*.7)))
+  return {q:Qw,p:sub(grip,qRot(Qw,sim.hand.grip)),bulky,arm:{p:add(cam.eye,qRot(cq,palm)),q:qMul(cq,qBasis(x,cross(z,x),z))}}
+ }
+ function followLook(dt){
+  let l=[sim.me.yaw,sim.me.pitch];if(lastLook&&dt){let k=min(1,dt*9);sway=[sway[0]*(1-k)-clip((l[0]-lastLook[0])/dt,-6,6)*.0016,sway[1]*(1-k)-clip((l[1]-lastLook[1])/dt,-6,6)*.0014]}
+  lastLook=l
  }
 
  // ---- fire, beams, jets and lamps
@@ -414,11 +458,11 @@ function sceneView(canvas,options={}){
   effects(dt)
   let b=sim.hand.b
   if(heldFor!==b||b&&heldRev!==(b.rev||0)){heldRev=b?.rev||0;if(heldMesh){scene.remove(heldMesh);heldMesh.geometry.dispose()}heldMesh=b?meshOf(b):null;if(heldMesh)heldMesh.frustumCulled=false;heldFor=b}
-  glove.visible=false
+  glove.visible=false;followLook(dt)
   if(b&&heldMesh){
    heldMesh.visible=info.play!==false
    if(info.ghost){heldMesh.material=ghostMat;heldMesh.castShadow=false;setPose(heldMesh,info.ghost.p,info.ghost.q)}
-   else{let h=heldPose(cam);heldMesh.material=solidMat;heldMesh.castShadow=!h.bulky;setPose(heldMesh,h.p,h.q);glove.visible=info.play!==false&&!h.bulky;glove.position.set(h.grip[0]-base_[0],h.grip[1],h.grip[2]-base_[2]);glove.quaternion.copy(camera.quaternion)}
+   else{let h=heldPose(cam,dt);heldMesh.material=solidMat;heldMesh.castShadow=!h.bulky;setPose(heldMesh,h.p,h.q);glove.visible=info.play!==false&&!h.bulky;setPose(glove,h.arm.p,h.arm.q)}
   }
   spot.visible=!!info.ghost?.h
   if(spot.visible){let n=info.ghost.n;spot.position.set(info.ghost.point[0]-base_[0],info.ghost.point[1],info.ghost.point[2]-base_[2]);spot.quaternion.set(...(()=>{let x=perp(n);return qBasis(x,cross(n,x),n)})())}

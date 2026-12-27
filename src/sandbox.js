@@ -83,7 +83,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  function lift(raw){let b=wake(raw),v=b.rb.linvel();read(b);let c=baked(b);remove(b);c.speed=[v.x,v.y,v.z];return c}
  // Rebuilds a body whose material or shape changed.
  function renew(b){
-  if(hand.b===b){let c=bodyMass(b);for(let q of b.pieces)movePiece(q,qId,mul(c,-1));for(let l of b.links)l.p=sub(l.p,c);hand.grip=sub(hand.grip,c);hand.stats=toolStats(b,hand.grip);b.rev=(b.rev||0)+1;return b}
+  if(hand.b===b){let c=bodyMass(b);for(let q of b.pieces)movePiece(q,qId,mul(c,-1));for(let l of b.links)l.p=sub(l.p,c);hand.touch=sub(hand.touch||O,c);{let t=takeHold(b,hand.touch,hand.way||0);hand.grip=t.grip;hand.stats=toolStats(b,t.grip,t.u,t.handle)}b.rev=(b.rev||0)+1;return b}
   let c=lift(b);c.rev=(b.rev||0)+1;recenter(c);return place(c,c.speed)
  }
  function remove(b){disembody(b);bodies.delete(b.id)}
@@ -216,10 +216,12 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  }
 
  // ---- hands
- function hold(b,grip){
-  hand.b=b;hand.grip=grip;hand.stats=toolStats(b,grip);mode.join=false;mode.turn=qId;swing=null
+ function hold(b,touch,way=0){
+  let t=takeHold(b,touch,way);hand.b=b;hand.grip=t.grip;hand.way=way;hand.touch=touch;hand.stats=toolStats(b,t.grip,t.u,t.handle);mode.join=false;mode.turn=qId;swing=null
   let kinds=new Set(b.pieces.map(q=>q.m));kinds.forEach(m=>found.add(m));on('grab',{b,axe:kinds.has(0)&&(kinds.has(1)||kinds.has(2)||kinds.has(4))&&hand.stats.lever>.2})
  }
+ // Changes the hold: end of the handle, middle, turned round.
+ function regrip(){if(!hand.b||swing)return;hold(hand.b,hand.touch||O,((hand.way||0)+1)%3);say('持ち方：'+['柄の端','柄の中ほど','逆向き'][hand.way]);return true}
  function grab(dir){
   if(hand.b||me.ride)return
   let h=target(dir)
@@ -324,7 +326,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  // ---- swinging and breaking
  function strike(){
   if(!hand.b||swing||mode.join)return
-  swing={t:0,time:hand.stats.time,hit:false};on('swing')
+  swing={t:0,time:hand.stats.time,hit:false,struck:false,seed:(time*7|0)%3};on('swing')
  }
  // Pulls one piece off a construct; what is left of a machine keeps its will only while it is whole.
  function knock(b,i,push=O){
@@ -338,6 +340,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  function land_(){
   let h=target()
   if(!h)return
+  if(swing)swing.struck=true
   if(!h.b)return on('thud',{p:h.p,n:h.n,m:-1})
   let tool=hand.stats,q=h.piece,edge=hand.b.pieces[tool.piece],dir=forward(),hot=q.T||0
   if(q.m===LEAF){
@@ -563,6 +566,6 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  stream(true);putMe();world.step()
  if(meta.hand)hold(unpackBody(meta.hand.s),meta.hand.grip)
  aim=target()
- return {land,me,hand,mode,book,done,bodies,chunks,dirty,origin:o,step,grab,put,join,detach,turn,strike,undo,register,build,spawn,stock,sit,leave,upright,setting,eat,respawn,rules,found,gear,life,poseOf,spotOf,daylight,air,gravity,explode,hurt,place,lift,pose,target,plan,pack,scenery,eye,forward,ck,
+ return {regrip,land,me,hand,mode,book,done,bodies,chunks,dirty,origin:o,step,grab,put,join,detach,turn,strike,undo,register,build,spawn,stock,sit,leave,upright,setting,eat,respawn,rules,found,gear,life,poseOf,spotOf,daylight,air,gravity,explode,hurt,place,lift,pose,target,plan,pack,scenery,eye,forward,ck,
   aim:()=>aim,swing:()=>swing,history:()=>history.length,time:()=>time,physics:world,warp(p){if(me.ride)leave();me.p=p;me.vy=0;stream(true);putMe();world.step()}}
 }

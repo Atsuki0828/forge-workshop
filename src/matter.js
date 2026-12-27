@@ -212,28 +212,71 @@ function joinBodies(target,i,held,P,Q,point){
 }
 
 // ---- swinging: energy, speed and edge all come from the shape, the weight and where it is held
-function toolStats(b,grip){
- let m=b.mass,u=mul(grip,-1),L=norm(u)
- u=L>.07?unit(u):longAxis(b.pieces[0].f).axis
- if(L<=.07)L=0
+// Finds how a person would take hold of a thing: {grip,u,handle}. u points from the hand to the working end.
+// touch is where it was touched, way changes the hold: 0 end of the handle, 1 further up, 2 the other way round.
+function takeHold(b,touch=O,way=0){
+ let best=-1,score=0
+ b.pieces.forEach((q,i)=>{
+  if(isDev(q.m)||isSlime(q.m)||q.m===LEAF)return
+  let ax=longAxis(q.f);if(!ax.long)return
+  // A handle is long, thin enough for a hand, and rather wood than stone.
+  // A flat edge would cut the fingers, so blades are poor handles.
+  let p=perp(ax.axis),w=[0,1,2,3].map(k=>{let d=qRot(qAxis(ax.axis,k*PI/4),p),e=spanOf(q.f,d);return e[1]-e[0]}),wide=max(...w),thin=min(...w)
+  let v=min(ax.size,1.2)*(q.m===0?1.6:q.m===4?1:.7)*clip(1.6-sqrt(q.V/ax.size)/.09,.05,1)*(wide>thin*2.3?.12:1)*(thin<.014?.4:1)
+  if(ax.size>.14&&wide<.15&&v>score){score=v;best=i}
+ })
+ if(best<0){
+  // No handle: the palm goes round the middle, a little towards the touched side.
+  let ax=longAxis(b.pieces[0].f),u=b.pieces.length>1&&norm(touch)>.05?unit(mul(touch,-1)):ax.axis
+  return {grip:mul(u,-.02),u,handle:-1}
+ }
+ let q=b.pieces[best],{axis:a}=longAxis(q.f),e=spanOf(q.f,a),c0=q.c,mid=(e[0]+e[1])/2,half=(e[1]-e[0])/2,m=0,h=0
+ b.pieces.forEach((x,i)=>{if(i!==best){m+=x.mass;h+=(dot(x.c,a)-mid)*x.mass}})
+ // The head tells which end is up; a bare stick or blade is held where it was touched.
+ let head=m?h/m:0,sign=m>q.mass*.04&&abs(head)>half*.16?Math.sign(head):dot(touch,a)-mid>0?-1:1
+ if(way===2)sign=-sign
+ let at=mid-sign*(way===1?half*.12:max(0,half-min(.13,half*.3))),u=mul(a,sign)
+ return {grip:add(c0,mul(a,at-dot(c0,a))),u,handle:best}
+}
+function toolStats(b,grip,u,handle=-1){
+ let m=b.mass
+ u=u||(norm(grip)>.07?unit(mul(grip,-1)):longAxis(b.pieces[0].f).axis)
+ let L=max(0,-dot(grip,u));if(L<=.07)L=0
  let reach=0,I=.35
  for(let q of b.pieces){
   reach=max(reach,spanOf(q.f,u)[1]-dot(grip,u))
   let r=sub(q.c,grip),s=spanOf(q.f,u);I+=q.mass*(dot(r,r)+(s[1]-s[0])**2/12)
  }
  let energy=26+60*min(1,L/.7),w=min(13,sqrt(2*energy/I)),E=.5*I*w*w,ref=perp(u),side=cross(u,ref),best=null
- for(let k=0;k<12;k++){
-  let a=k*PI/6,f=add(mul(ref,cos(a)),mul(side,sin(a))),top=-Infinity,hit=-1
-  b.pieces.forEach((q,i)=>{
-   if(spanOf(q.f,u)[1]-dot(grip,u)<reach*.6)return
-   let e=spanOf(q.f,f)[1]
-   if(e>top){top=e;hit=i}
-  })
+ // Pieces beyond the handle are the head. The blow leads with the head, on the side it sticks out.
+ let outer=b.pieces.map((q,i)=>i).filter(i=>spanOf(b.pieces[i].f,u)[1]-dot(grip,u)>=reach*.55),heads=outer.filter(i=>i!==handle),lead=heads.length?heads:outer,off=O,om=0
+ for(let i of heads){let q=b.pieces[i],d=sub(q.c,grip);off=add(off,mul(sub(d,mul(u,dot(d,u))),q.mass));om+=q.mass}
+ off=om?mul(off,1/om):O;let far=norm(off)
+ for(let k=0;k<24;k++){
+  let a=k*PI/12,f=add(mul(ref,cos(a)),mul(side,sin(a))),top=-Infinity,hit=-1
+  for(let i of lead){let e=spanOf(b.pieces[i].f,f)[1];if(e>top){top=e;hit=i}}
+  if(handle>=0&&heads.length&&spanOf(b.pieces[handle].f,f)[1]>top+.01)continue
   let ring=crossRing(b.pieces[hit].f,f,top-.012),area=ring?polyArea(ring):.0001,mat=matterList[b.pieces[hit].m]
-  let sharp=clip((.0016/area)**.45,.45,3.6),power=E*sharp*(.25+mat.hard)
-  if(!best||power>best.power)best={power,sharp,area,piece:hit,dir:f}
+  let sharp=clip((.0016/area)**.45,.45,3.6),power=E*sharp*(.25+mat.hard),fit=power*(far>.025?.35+.65*clip(dot(f,off)/far,0,1):1)
+  if(!best||fit>best.fit+1e-9)best={fit,power,sharp,area,piece:hit,dir:f}
  }
- return {...best,u,E,w,time:.26+2.1/w,reach,I,lever:L,hard:matterList[b.pieces[best.piece].m].hard}
+ if(!best)best={power:E*.45*.6,sharp:.45,area:.01,piece:lead[0],dir:far>.01?unit(off):ref}
+ // A pointed end is driven straight ahead like a spear.
+ if(heads.length||handle>=0){
+  let hit=lead.reduce((a,i)=>spanOf(b.pieces[i].f,u)[1]>spanOf(b.pieces[a].f,u)[1]?i:a,lead[0]),top=spanOf(b.pieces[hit].f,u)[1],ring=crossRing(b.pieces[hit].f,u,top-.012),area=ring?polyArea(ring):.0001,sharp=clip((.0016/area)**.45,.45,2.3),power=E*.8*sharp*(.25+matterList[b.pieces[hit].m].hard)
+  if(reach>.6&&power>best.power*1.25)best={...best,power,sharp,area,piece:hit,thrust:true}
+ }
+ return {...best,u,E,w,time:.26+2.1/w,reach,I,lever:L,handle,hard:matterList[b.pieces[best.piece].m].hard}
+}
+// An everyday name for a made tool, from its shape alone.
+function toolName(b,s){
+ if(b.pieces.length<2||b.pieces.length>9||!s||s.handle<0||b.mass>26||b.pieces.some(q=>isDev(q.m)||q.r))return ''
+ let q=b.pieces[s.piece];if(s.piece===s.handle)return ''
+ let ax=longAxis(q.f),along=abs(dot(ax.axis,s.u)),mat={1:'石',2:'赤鉄鉱の',3:'黄鉄鉱の',4:'鉄',11:'ガラスの',10:'レンガの',0:'木'}[q.m];if(!mat)return ''
+ if(s.thrust)return mat+(s.reach>.95?'槍':'短剣')
+ if(ax.long&&along>.8)return mat+(s.reach>1.4?'長剣':'剣')
+ if(s.sharp>.95)return mat+(ax.long&&along<.5&&s.sharp>2?'つるはし':'斧')
+ return mat+(mat.endsWith('の')||mat.length===1?'':'の')+'ハンマー'
 }
 // How much of a blow reaches a target: soft tools do little to hard things.
 const bite=(tool,target)=>clip(tool.hard/matterList[target].hard*1.15,.12,1)

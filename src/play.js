@@ -19,7 +19,7 @@ function play(canvas,host,R){
   ['stone','足もとの石に照準を合わせて「持つ」','まず、石を拾ってみよう'],
   ['chip','石を持ったまま、別の大きな石を「振る」で叩く','石を割って、刃になる薄い破片を作ろう'],
   ['axe','枝の先に照準を合わせ「くっつける」→位置を見て決定','枝の先に石を付けると石斧になる'],
-  ['grip','いったん置いて、石斧の柄の端を「持つ」','柄の端を持つほど、威力が上がる'],
+  ['grip','石斧を「持つ」と、自動で柄の端を握る。「持ち替え」で変えられる','できた石斧を持ってみよう'],
   ['tree','木の幹を石斧で叩く。黄色い輪が切れる場所','木を切り倒そう'],
   ['plank','倒した木で「切る向き」を縦にして叩く','丸太を縦に割ると、板になる'],
   ['fix','板を持って「くっつける」→ 地面に照準で固定','地面に固定して、壁や柱を立てよう'],
@@ -165,6 +165,7 @@ function play(canvas,host,R){
  const nameOf=b=>{
   let v=recipe(b),l=Object.keys(v).sort((a,b_)=>v[b_]*matterList[b_].rho-v[a]*matterList[a].rho).filter(m=>+m!==LEAF||b.pieces.length===1),tree=b.pieces.some(q=>q.m===LEAF)&&b.pieces.length>1
   if(b.mob==='drone')return '古代ドローン';if(b.mob==='robot')return '古代ロボット';if(b.fumarole)return '噴気孔（熱源）'
+  if(b===sim.hand.b){let n=toolName(b,sim.hand.stats);if(n)return n}
   return tree?(b.fixed?'生えている木':'倒れた木'):(l.length>3?l.slice(0,2).map(m=>matterList[m].name).join('＋')+' ほか':l.map(m=>matterList[m].name).join('＋'))+(b.pieces.length>1?'（'+b.pieces.length+'部品）':'')
  }
  function hud(ghost,plan){
