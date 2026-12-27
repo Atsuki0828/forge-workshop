@@ -239,11 +239,20 @@ function machines(S){
    }
    for(let k of b.isle)if(!k.fixed&&!k.rb.isSleeping())fluids(b,k,dt)
   }
-  if(ctl.b?.rb)steady(ctl.b,dt)
+  if(ctl.b?.rb){steady(ctl.b,dt);paddle(ctl.b,dt)}
   if(net)netClock=0
+ }
+ // Anything afloat can be paddled from its seat, slowly.
+ const afloat=(b,i)=>{let s=spotOf(b,i);return s[1]<1.6&&land.height(s[0],s[2])<-.15}
+ function paddle(b,dt){
+  if(!ctl.f&&!ctl.s||!afloat(b,ctl.i))return
+  let q=b.pieces[ctl.i],k=poseOf(b,ctl.i),r=k.rb.rotation(),o=qMul([r.x,r.y,r.z,r.w],q.o||qId),f=qRot(o,[0,0,-1]),l=k.rb.linvel(),v=l.x*f[0]+l.z*f[2],F=ctl.f*clip(2.6-v*Math.sign(ctl.f||1),0,1)*min(b.mass*2.4,900)*dt
+  k.rb.applyImpulse({x:f[0]*F,y:0,z:f[2]*F},true)
+  let w=k.rb.angvel();k.rb.setAngvel({x:w.x,y:w.y+(-ctl.s*.8-w.y)*min(1,dt*1.6),z:w.z},true)
  }
  // Why a vehicle will not go, in the player's words.
  function trouble(b){
+  if(ctl.b===b&&afloat(b,ctl.i))return ''
   if(b.pieces.some(q=>q.m===ROCKET&&(q.mo||0)!==6)&&(rules.creative||b.pieces.some(q=>q.m===ROCKET&&q.e>0)))return ''
   let turn=b.joints.map(j=>b.pieces[j.dev]),mot=b.pieces.filter(q=>q.m===MOTOR&&q.mo!==7),eng=b.pieces.filter(q=>q.m===ENGINE),slime=b.slimes.length
   if(b.isle.some(k=>k.fixed))return '地面に固定されています。「切り離す」で外してください'

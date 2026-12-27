@@ -483,7 +483,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
    if(k.rb.isSleeping()){k.v=O;continue}
    let l=k.rb.linvel(),v=[l.x,l.y,l.z],jolt=norm(sub(v,k.v)),was=k.v;k.v=v
    if(b.fresh>time||b.links.length<1||k.fixed)continue
-   if(b.mob==='drone'&&jolt>3.2){let c=lift(b),i=c.pieces.findIndex(q=>q.m===GUN);knock(c,i);on('kill',{p:c.p,mob:'drone'});continue}
+   if(b.mob==='drone'&&jolt>2.5){let c=lift(b),i=c.pieces.findIndex(q=>q.m===GUN);knock(c,i);on('kill',{p:c.p,mob:'drone'});continue}
    if(b.mob||jolt<(me.ride?.b===b?11:8.5))continue
    let w=b.links.reduce((a,x,i)=>{let s=min(b.pieces[x.a].mass,b.pieces[x.b].mass);return s>a[1]?[i,s]:a},[-1,-1])[0]
    if(b.pieces[b.links[w].b].m===LEAF||b.pieces[b.links[w].a].m===LEAF)continue

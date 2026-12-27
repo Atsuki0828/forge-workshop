@@ -301,10 +301,21 @@ function sceneView(canvas,options={}){
  function toss(e){for(let m of e.list){scene.remove(m);m.geometry.dispose()}}
  const setPose=(m,p,q)=>{m.position.set(p[0]-base_[0],p[1],p[2]-base_[2]);m.quaternion.set(...q)}
  const H_PI=PI/2
+ // The player as seen from behind the wheel.
+ const people=kit.person(),wear=new T.MeshLambertMaterial({vertexColors:true}),driver=new T.Group(),limbs=[]
+ {let m=new T.Mesh(people.body,wear);m.castShadow=true;driver.add(m)
+  for(let s of [-1,1]){let l=new T.Mesh(people.leg,wear),a=new T.Mesh(people.arm,wear);l.position.set(s*.17,.76,-.08);l.rotation.x=1.35;a.position.set(s*.38,1.28,-.04);a.rotation.set(1.05,0,s*.12);l.castShadow=a.castShadow=true;driver.add(l,a);limbs.push(a)}
+  driver.visible=false;driver.scale.setScalar(.66);scene.add(driver)}
+ function seated(dt){
+  let r=sim.me.ride;driver.visible=!!r&&!!r.b.rb;if(!driver.visible)return
+  let q=r.b.pieces[r.i],k=sim.poseOf(r.b,r.i),o=qMul(k.q,q.o||qId),c=sim.gear.ctl,p=add(sim.spotOf(r.b,r.i),qRot(o,[0,-.585,.02]))
+  setPose(driver,p,qMul(o,qAxis(Z,-c.s*.12)));limbs.forEach((a,i)=>a.rotation.x+=((1.05+(i?1:-1)*c.s*.3+c.u*.25)-a.rotation.x)*min(1,dt*9))
+  if(dt&&set.dust&&!c.fly&&sim.me.speed>4&&sim.me.p[1]>.2&&Math.random()<sim.me.speed*.03){let w=r.b.joints[floor(Math.random()*r.b.joints.length)];if(w)fx.dust(local(add(sim.spotOf(r.b,w.other),[0,-.25,0])),0xc0a47c,3,.34)}
+ }
  let heldMesh=null,heldFor=null,heldRev=0
  // The arm: a gloved fist at the origin, its sleeve running back along +Z.
  const glove=new T.Mesh((()=>{
-  let b=kit.build(),skin=0xe08a3c,seam=0xb5642a,cloth=0x2c4a63,trim=0xeee6d2
+  let b=kit.build(),skin=0x55627c,seam=0x3a4358,cloth=0xf0803a,trim=0x2a3548
   b.add(kit.rbox(.105,.085,.1,.032),skin,[0,0,.005])
   for(let i=0;i<4;i++)b.add(kit.rbox(.023,.092,.05,.011),skin,[-.039+i*.026,-.002,-.045])
   b.add(kit.rbox(.034,.032,.082,.014),seam,[-.05,.034,-.012],[.1,.5,0])
@@ -483,7 +494,7 @@ function sceneView(canvas,options={}){
     if(b.mob==='slime'){let v=k.rb.linvel().y,s=1+clip(v*.05,-.22,.25);m.scale.set(1/sqrt(s),s,1/sqrt(s))}})
   }
   for(let [id,e] of loose)if(!live.has(id)){toss(e);loose.delete(id)}
-  effects(dt)
+  effects(dt);seated(dt)
   let b=sim.hand.b
   if(heldFor!==b||b&&heldRev!==(b.rev||0)){heldRev=b?.rev||0;if(heldMesh){scene.remove(heldMesh);heldMesh.geometry.dispose()}heldMesh=b?meshOf(b):null;if(heldMesh)heldMesh.frustumCulled=false;heldFor=b}
   glove.visible=false;followLook(dt)

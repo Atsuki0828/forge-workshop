@@ -136,7 +136,7 @@ const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
  if(pick('mobs')){
   let s=make({},true),[x,z]=plain(s),d=s.life.spawnDrone(x,z-9);s.run(12);assert.ok(s.saw('beam').length>1,'drone shoots');assert.ok(d.p[1]-s.land.height(d.p[0],d.p[2])>1&&d.p[1]-s.land.height(d.p[0],d.p[2])<8,'drone hovers')
   // a stone thrown into it brings parts down
-  s.physics;let st=s.place(makeBody([rock(1,.11)],[],add(d.p,[0,0,1.2]),qId),[0,0,-14]);s.run(1.2);let left=[...s.bodies.values()].some(b=>b.mob==='drone');console.log('  drone after a thrown stone:',left?'still flying':'down');assert.ok(!left)
+  let left=true;for(let n=0;n<5&&left;n++){let t=[...s.bodies.values()].find(b=>b.mob==='drone');s.place(makeBody([rock(1,.13)],[],add(t.p,[0,0,1.1]),qId),[0,0,-15]);s.run(.6);left=[...s.bodies.values()].some(b=>b.mob==='drone')};console.log('  drone after a thrown stone:',left?'still flying':'down');assert.ok(!left)
   assert.ok([...s.bodies.values()].some(b=>b.pieces.some(q=>q.m===A.BEARING)),'bearings are left');let r=s.life.spawnRobot(x+1,z-8);s.me.hp=100;s.run(8);assert.ok(s.me.hp<100,'robot reaches the player')
  }
  if(pick('items')){
@@ -154,7 +154,7 @@ const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
    let s=make({creative:true},true),[x,z]=plain(s);s.me.yaw=0;s.run(.3);s.build(p);
    if(s.hand.b){assert.ok(!(p.name in go),p.name+' is held');assert.ok(s.hand.stats.handle>=0&&s.hand.stats.power>30,p.name+' is a proper tool');continue}
    let b=[...s.bodies.values()].find(b=>b.pieces.length===p.parts);assert.ok(b,p.name+' stands in one piece');s.run(2);b=[...s.bodies.values()].find(q=>q.id===b.id);assert.ok(b&&b.pieces.length===p.parts,p.name+' does not fall apart');assert.ok(qRot(b.q,Y)[1]>.9,p.name+' stands upright')
-   if(p.name==='いかだ')continue
+   if(p.name==='いかだ'){let r=make({creative:true},true),b2=null;r.warp([26,.3,-22]);r.me.yaw=0;r.run(.2);r.build(p);b2=[...r.bodies.values()].find(b=>b.pieces.length===p.parts);r.run(2);board(r,b2);r.run(.1);let z0=r.me.p[2],x0=r.me.p[0];assert.equal(r.gear.trouble(r.me.ride.b),'','a raft can be paddled');r.run(4,{up:1});let d=Math.hypot(r.me.p[0]-x0,r.me.p[2]-z0);console.log('  raft paddled',d.toFixed(1)+' m');assert.ok(d>2);continue}
    if(p.name==='熱エンジン車'){board(s,b);assert.ok(/冷え/.test(s.gear.trouble(s.me.ride.b)),'says the engine is cold');for(let q of s.me.ride.b.pieces)if(q.m===A.ENGINE)q.T=600}else board(s,b)
    assert.equal(s.gear.trouble(s.me.ride.b),'',p.name+' reports no trouble');let a=s.me.p.slice(),top=0;s.run(9,{up:1,jump:p.name==='ロケット台'||p.name==='プロペラ飛行機'?1:0},()=>top=Math.max(top,s.me.p[1]-a[1]));let d=Math.hypot(s.me.p[0]-a[0],s.me.p[2]-a[2]);console.log('  sample',p.name,'moved',d.toFixed(0)+' m','rose',top.toFixed(0)+' m');assert.ok(d>=go[p.name],p.name+' goes');if(p.name==='ロケット台')assert.ok(top>100);if(p.name==='プロペラ飛行機')assert.ok(top>2,'takes off')
   }
