@@ -10,22 +10,49 @@ const guides=[
 ]
 function game(canvas,host){
  const ctx=canvas.getContext('2d'),compact=!!host.touch
- let entries=null,W=canvas.width,H=canvas.height
- let L=compact?0:90,R=compact?W:W-304,top=compact?0:66,bottom=compact?H:H-54,vw=R-L,vh=bottom-top
- const sceneCtx=host.surface?.getContext('2d')||ctx
- let image=sceneCtx.createImageData(vw,vh),g=raster(vw,vh,new Uint32Array(image.data.buffer))
+ let entries=null,W=host.size?.[0]||canvas.width,H=host.size?.[1]||canvas.height,ui=host.size?.[2]||1
+ let L,R,top,bottom,vw,vh,image,g,quality=0,live=0,slow=0,busy=0,still=0
+ const sceneCtx=host.surface?.getContext('2d')||ctx,targets=new Map()
  let w=scene(),selected=0,tab=1,op=0,jt=1,mat=0,kind=0,el=0,snap=5,playing=false,rolling=false,walk=false,help=false,lesson=0,challenge=false
- let follow=true,experiments={},originalBench=null
+ let follow=true,experiments={},originalBench=null,grab=false,detail=false,redo=[],hold=null,quiet=false,guides2=[],lastFace=''
  let fixtureState,workCache,bodyBuffer,workState,fpvMode=false,benchmark=null,guideStep=1,guideOpen=false,displayed,simRemainder=0,ruler=null
- let A=.43,B=.68,D=680,target=[0,4,0],walkPos=[0,740,1350],mx=-1,my=-1,drag=null,hit=[],undo=[],cache,base,fpv,toast='',timer=0,cam,now=0,cool=0,clock=0,frames=0,fps='—'
+ let A=.43,B=.68,D=680,target=[0,4,0],walkPos=[0,740,1350],mx=-1,my=-1,drag=null,hit=[],undo=[],cache,base,fpv,toast='',timer=0,cam,now=0,cool=0,clock=0,frames=0,fps='—',markId=''
  const defaults={rise:0,len:320,wide:150,high:12,x:45,z:0,angle:0,tilt:0,r:12,deep:6,deg:30,joule:80,temp:900,back:350,other:2,length:20,amps:60,speed:12,diameter:5,stress:40,a:1,b:0,c:0,value:5,N:500,probe:1,ref:0,slot:1,step:1,axleX:80}
  let obj={...defaults}
+ // The scene may use fewer or more pixels than the controls. Everything outside
+ // the rasteriser works in control coordinates.
+ const view={
+  project:q=>{let a=g.project(q);return [a[0]*vw/g.W,a[1]*vh/g.H,a[2]]},
+  ray:(x,y,h)=>g.ray(x*g.W/vw,y*g.H/vh,h),
+  pick:(x,y)=>x<0||y<0||x>=vw||y>=vh?null:g.pick(x*g.W/vw,y*g.H/vh),
+  eye:()=>g.eye(),
+  id:(x,y)=>x<0||y<0||x>=vw||y>=vh?-1:g.ids[Math.floor(y*g.H/vh)*g.W+Math.floor(x*g.W/vw)]-1,
+  lens:()=>vh/(2*Math.tan(24*rad))/(compact?max(1,vh/vw):1)
+ }
+ function layout(){
+  L=compact?0:90;R=compact?W:W-304;top=compact?0:66;bottom=compact?H:H-54;vw=R-L;vh=bottom-top
+  targets.clear();quality=0;setQuality(fullQuality())
+ }
+ function fullQuality(){return host.surface?min(max(1,ui),sqrt((compact?1.1e6:1.7e6)/(vw*vh))):1}
+ function setQuality(q){
+  if(q===quality)return
+  quality=q
+  let a=host.surface?max(1,round(vw*q)):vw,b=host.surface?max(1,round(vh*q)):vh,key=a+'x'+b,t=targets.get(key)
+  if(!t){
+   if(targets.size>1)targets.delete(targets.keys().next().value)
+   let img=sceneCtx.createImageData(a,b)
+   t={img,g:raster(a,b,new Uint32Array(img.data.buffer))};targets.set(key,t)
+  }
+  image=t.img;g=t.g;base=t.base;bodyBuffer=t.body;cache=workCache=fixtureState=null
+  if(host.surface){host.surface.width=a;host.surface.height=b;host.place?.(L,top,vw,vh)}
+ }
+ ctx.setTransform(ui,0,0,ui,0,0);layout()
  const key={},pal={body:'#151d26',panel:'#1c2731',edge:'#344450',muted:'#a0b3bd',text:'#ecf3f6',hot:'#ff964c',teal:'#67dec8',dim:'#253441'}
  const {body,panel,edge,muted,hot,teal,dim}=pal
  const part=()=>w.parts[selected],dev=()=>w.elec[el],name=i=>'#'+String(i+1).padStart(2,'0'),fmt=(n,k=1)=>Number(n).toFixed(k)
  function openLab(){
   if(!originalBench)originalBench={w,selected,el,undo,obj,tab,op,mat,kind,jt}
-  w=scene();undo=[];playing=rolling=false;el=selected=kind=mat=op=0;jt=1
+  w=scene();undo=[];redo=[];playing=rolling=false;el=selected=kind=mat=op=0;jt=1
   obj={...defaults}
   focus();ruler=null;guideStep=1;experiments={};follow=guideOpen=true;help=false
   tab=guidance(w,lesson,selected,false,false).tab
@@ -35,7 +62,7 @@ function game(canvas,host){
    ;({w,selected,el,undo,obj,tab,op,mat,kind,jt}=originalBench)
    originalBench=null;playing=rolling=false;focus()
   }
-  help=challenge=guideOpen=false;experiments={};ruler=null
+  help=challenge=guideOpen=false;experiments={};ruler=null;redo=[]
  }
  function trial(){
   let r=stressTest(w,selected,obj.N)
@@ -48,49 +75,42 @@ function game(canvas,host){
   }
  }
  function info(s){toast=s;timer=3.4}
- function checkpoint(){undo.push([snapshot(w),selected,el]);if(undo.length>35)undo.shift()}
- function back(){
-  if(!undo.length)return info('元に戻す操作はありません')
-  let [s,i,j]=undo.pop();w=s;selected=i;el=j;rolling=playing=false;info('1つ戻しました')
+ function checkpoint(){if(quiet)return;undo.push([snapshot(w),selected,el]);if(undo.length>35)undo.shift();redo=[]}
+ function travel(from,to,none,done){
+  if(!from.length)return info(none)
+  to.push([snapshot(w),selected,el])
+  let [s,i,j]=from.pop();w=s;selected=i;el=j;rolling=playing=false;drag=null;info(done)
  }
+ function back(){travel(undo,redo,'元に戻す操作はありません','1つ戻しました')}
+ function forward(){travel(redo,undo,'やり直す操作はありません','やり直しました')}
  function act(fn,msg){
   checkpoint()
   try{fn();info(typeof msg==='function'?msg():msg||'更新しました')}
-  catch(e){back();info(e.message)}
+  catch(e){if(!quiet&&undo.length){[w,selected,el]=undo.pop();rolling=playing=false}info(e.message)}
  }
  function focus(){if(rolling)playing=false;walk=rolling=false;target=worldPoint(part(),stats(part()).mid);D=max(170,max(...stats(part()).size)*2.1);A=.43;B=.68}
  function choose(i){selected=(i+w.parts.length)%w.parts.length;obj.other=(selected+1)%w.parts.length+1
-  let b=stats(part());obj.x=b.mid[0];obj.z=b.mid[2];obj.rise=0
+  let b=stats(part());obj.x=+b.mid[0].toFixed(3);obj.z=+b.mid[2].toFixed(3);obj.rise=0;settleTilt()
  }
+ function settleTilt(){if(abs(obj.tilt)>=45)obj.angle=0;obj.tilt=0;lastFace=''}
+ function chooseOp(i){if(i!==op){op=i;obj.rise=obj.angle=0;settleTilt()}}
  function process(){
-  let p=part(),b=stats(p),n=rot(X,obj.angle*rad),at=[obj.x,b.mid[1]+obj.rise,obj.z],axis=add(mul(Y,cos(obj.tilt*rad)),mul(n,sin(obj.tilt*rad)))
-  let h=dot(at,n),m=materials[p.mat]
+  let p=part()
   if(p.broken)throw Error('破断した部材です')
-  switch(op){
-   case 0:{
-    let normal=add(mul(n,cos(obj.tilt*rad)),mul(Y,sin(obj.tilt*rad)))
-    let q=dividePart(w,selected,normal,dot(at,normal));q.pos=add(p.pos,mul(rot(n,p.a),1));obj.other=w.parts.length;break}
-   case 1:bore(p,at,obj.r,axis);break
-   case 2:bend(p,n,h,obj.deg);break
-   case 3:bore(p,add(at,mul(Y,(b.size[1]-obj.deep)/2)),obj.r,axis,obj.deep);break
-   case 4:{let gn=add(mul(n,cos(obj.tilt*rad)),mul(Y,sin(obj.tilt*rad)));p.cells=slice(p.cells,gn,dot(gn,at));break}
-   case 5:forge(p,n,h,obj.joule);break
-   case 6:{
-    if(!m.mp||!p.liquid?.every(f=>f>=1))throw Error('全体を融点以上に加熱し、液相率を100%にしてください')
-    let height=b.V/(obj.len*obj.wide)
-    p.cells=[box(obj.len,height,obj.wide)];p.T.fill(20);p.liquid.fill(0);p.pool=false;delete p.oxide2;break
-   }
-   case 7:thread(p,at,obj.r,obj.step,axis);break
-   case 8:{
-    let q=add(at,[0,b.size[1]/2+obj.deep/2,0])
-    deposit(p,q,obj.angle*rad,obj.len,obj.wide,obj.deep)
-    break
-   }
+  if(op===0){
+   let {normal,h}=toolPose(p,0,obj),q=dividePart(w,selected,normal,h,KERF)
+   for(let v of [p,q])if(stats(v).V<.01)throw Error('加工範囲を調整してください')
+   q.pos=add(p.pos,mul(rot(normal,p.a),1));q.pos[1]=p.pos[1]
+   p.history.push(ops[op]);q.history.push(ops[op])
+   choose(selected);obj.other=w.parts.length
+   return
   }
-  if(!p.cells.length||stats(p).V<.01||p.cells.length>4500)throw Error('加工範囲を調整してください')
+  operate(p,op,obj)
   p.history.push(ops[op])
+  if(op===4)choose(selected)
  }
- function bond(){
+ function perform(){act(process,op===0?()=>'#'+(selected+1)+' と #'+w.parts.length+' に切り分けました':ops[op]+'しました')}
+ function planBond(){
   let a=selected,b=obj.other-1,p=w.parts[a],q=w.parts[b]
   if(!q||a===b)throw Error('別の相手部材を選んでください')
   let j=connection(joins[jt],p,q,obj)
@@ -99,14 +119,19 @@ function game(canvas,host){
   if(norm(gap)>max(j.width||0,obj.diameter,2)&&jt<9)throw Error('部材を近づけてください')
   j.anchor=O.map((_,i)=>(max(A.lo[i],B.lo[i])+min(A.hi[i],B.hi[i]))/2)
   j.a=a;j.b=b;j.angle=0;j.omega=0;j.rest=norm(sub(A.mid,B.mid));j.k=obj.stress
+  if(jt<3)fitWeld(p,q,j)
+  return j
+ }
+ function bond(){
+  let j=planBond(),p=w.parts[j.a],q=w.parts[j.b]
   if(jt<3){
-   fitWeld(p,q,j)
-   for(let q of [p,w.parts[b]]){
+   for(let q of [p,w.parts[j.b]]){
     addHeat(q,nearestThermalCell(q,j.anchor),j.Jmm*j.length/2)
    }
   }
   jointSetup(w,j);w.links.push(j)
  }
+ function snug(){act(()=>{let k=obj.other-1;if(!w.parts[k]||k===selected)throw Error('別の相手部材を選んでください');let set=rigidIsland(w,selected);if(set.has(k))throw Error('すでに接合されています');displace(w,set,flushOffset(w,selected,k))},'ぴったり寄せました')}
  function setKind(i){
   kind=i;let t=Object.keys(devices)[i]
   obj.value=devices[t][0];obj.c=t==='モーター'?3:t==='サーボ'?4:0
@@ -136,20 +161,22 @@ function game(canvas,host){
   ctx.font=(bold?'bold ':'')+size+'px '+(mono?'monospace':'"Noto Sans CJK JP","Yu Gothic",sans-serif')
   ctx.textBaseline='middle';ctx.textAlign=align;ctx.fillStyle=color;ctx.fillText(String(t),x,y,width)
  }
- function button(t,x,y,w,h,fn,active=false,size=14){
-  if(entries){entries.push({t:String(t).replace(/  +(Enter|V)$/,''),y:y+h/2,w,fn,active});return}
+ function button(t,x,y,w,h,fn,active=false,size=14,rep=false){
+  if(entries){entries.push({t:String(t).replace(/  +(Enter|V)$/,''),y:y+h/2,w,fn,active,rep});return}
   let over=mx>=x&&mx<x+w&&my>=y&&my<y+h
   rect(x,y,w,h,active?hot:over?'#435361':dim,5)
   txt(t,x+w/2,y+h/2,size,active?'#18212b':pal.text,'center',active,w-5)
-  hit.push({x,y,w,h,fn,t})
+  hit.push({x,y,w,h,fn,t,rep})
  }
+ function repeat(fn,first=false){quiet=!first;try{fn()}finally{quiet=false}}
  function field(o,k,label,step=1,low=-1000,high=1000,y=0,x=R+16,width=272){
+  const pose=o===part().pos
   function change(val){
-   val=clip(val,low,high)
-   if(o===part().pos){
+   val=+clip(val,low,high).toFixed(4)
+   if(pose){
     let d=O.slice();d[Number(k)]=val-o[k]
     act(()=>displace(w,rigidIsland(w,selected),d))
-   }else if(o===part()&&k==='a')act(()=>spin(w,selected,val-o[k]))
+   }else if(o===turn)act(()=>spin(w,selected,(val-o[k])*rad))
    else{if(o===w)checkpoint();o[k]=val}
   }
   let edit=()=>host.ask(label,o[k],val=>{
@@ -157,10 +184,11 @@ function game(canvas,host){
   })
   txt(label,x,y+13,13,muted,'left',false,width-136)
   let b=x+width-131
-  button('−',b,y,27,26,()=>change(o[k]-step))
+  button('−',b,y,27,26,()=>change(o[k]-step),false,14,true)
   button(+o[k].toFixed(3),b+30,y,71,26,edit,false,13)
-  button('+',b+104,y,27,26,()=>change(o[k]+step))
+  button('+',b+104,y,27,26,()=>change(o[k]+step),false,14,true)
  }
+ const turn={get deg(){return +(part().a/rad).toFixed(3)}}
  function menu(){
   let x=R+16,y=top+15,p=part(),s=stats(p),m=materials[p.mat]
   const row=(t,fn,active=false)=>{button(t,x,y,272,32,fn,active);y+=38}
@@ -181,27 +209,38 @@ function game(canvas,host){
     text(M.rho+' kg/m³    '+M.E+' GPa    '+M.H+' '+M.scale)
     text('引張 '+M.uts+' MPa    融点 '+(M.mp||'—')+' ℃')
     fieldAt('len','長さ X  mm',10,2,800);fieldAt('wide','幅 Z  mm',5,2,500);fieldAt('high','厚さ Y  mm',1,1,200)
-    row('＋   作業台に追加',()=>act(()=>{w.parts.push(stock(mat,obj.len,obj.high,obj.wide,[0,0,-165]));choose(w.parts.length-1)}),true)
+    row('＋   作業台に追加',()=>act(()=>{w.parts.push(stock(mat,obj.len,obj.high,obj.wide,freeSpot(w,obj.len,obj.wide)));choose(w.parts.length-1)}),true)
+    text('空いている場所に置かれます')
     pair('複製','撤去',duplicate,removePart)
     break
    case 1:
-    grid(ops,op,i=>op=i)
-    fieldAt('x','加工点 X  mm',snap||.1);fieldAt('z','加工点 Z  mm',snap||.1)
-    fieldAt('angle','方向  °',5,-180,180)
-    if([0,1,3,4,7,8].includes(op))fieldAt('rise',[3,8].includes(op)?'上面から Y  mm':'中央から Y  mm',.5,-800,800)
-    if([0,1,3,4,7].includes(op))fieldAt('tilt','傾斜  °',5,-90,90)
-    if([1,3,7].includes(op))fieldAt('r','半径  mm',1,.5,100)
+    grid(ops,op,chooseOp)
+    if(isLine(op)){
+     let wide=s.size[0]>=s.size[2]?0:90
+     pair('線を短手に','線を長手に',()=>{obj.angle=wide},()=>{obj.angle=90-wide})
+     pair('中央に合わせる',op===0?'傾きを 0 に':'反対側にする',center,()=>{if(op===0){obj.tilt=0;obj.rise=0}else{obj.angle=obj.angle>0?obj.angle-180:obj.angle+180;obj.tilt=-obj.tilt}})
+    }else if(op!==6)pair('中央に合わせる','まっすぐにする',center,()=>{obj.rise=0;settleTilt();if(op===8)obj.angle=0})
+    if(op!==6){fieldAt('x','加工点 X  mm',snap||.1);fieldAt('z','加工点 Z  mm',snap||.1)}
+    if(isLine(op)||op===8)fieldAt('angle','方向  °',5,-180,180)
+    if(isRound(op))fieldAt('r','半径  mm',.5,.5,100)
     if(op===2)fieldAt('deg','曲げ角  °',5,-150,150)
     if(op===5)fieldAt('joule','打撃仕事  J',10,1,5000)
     if(op===7)fieldAt('step','ピッチ  mm',.25,.5,10)
     if(op===6||op===8){fieldAt('len','長さ  mm',5,2,600);fieldAt('wide','幅  mm',5,2,500)}
-    if(op===3||op===8)fieldAt('deep','深さ・積層厚  mm',1,.2,200)
-    row(ops[op]+'する  Enter',()=>act(process,ops[op]+'しました'),true)
-    text('クリックで加工点を指定・ドラッグで移動')
+    if(op===3||op===8)fieldAt('deep','深さ・積層厚  mm',.5,.2,200)
+    if([0,1,3,4,7,8].includes(op)){
+     row(detail?'傾き・高さの数値 ▲':'傾き・高さの数値 ▼',()=>detail=!detail)
+     if(detail){
+      if(isRound(op))fieldAt('angle','方向  °',5,-180,180)
+      if(op===0||op===4||op===3||op===8||abs(obj.tilt)>=45)fieldAt('rise',[3,8].includes(op)&&abs(obj.tilt)<45?'上面から Y  mm':'中央から Y  mm',.5,-800,800)
+      if(op!==8)fieldAt('tilt','傾斜  °',5,-90,90)
+     }
+    }
+    row(ops[op]+'する  Enter',perform,true)
     title('寸法と位置')
     text(s.size.map(a=>fmt(a)).join(' × ')+' mm   ( X / Y / Z )',pal.text)
     text('重心  '+s.com.map(a=>fmt(a)).join(' , ')+' mm')
-    fieldAt('a','回転  rad',PI/12,-7,7,p)
+    fieldAt('deg','回転  °',5,-720,720,turn)
     fieldAt('0','基準 X  mm',snap||.1,-1000,1000,p.pos)
     fieldAt('2','基準 Z  mm',snap||.1,-1000,1000,p.pos)
     pair('左へ 90°','右へ 90°',()=>act(()=>spin(w,selected,-PI/2)),()=>act(()=>spin(w,selected,PI/2)))
@@ -234,6 +273,7 @@ function game(canvas,host){
     fieldAt('length','接合長  mm',1,1,300)
     if(jt<3){fieldAt('amps','電流  A',5,1,300);fieldAt('speed','送り  mm/s',1,1,100);fieldAt('tilt','姿勢  °',5,-90,90)}
     else{fieldAt('diameter','径・幅  mm',1,1,100);fieldAt('stress',jt>=9?'剛性・比率':'界面強度  MPa',1,.1,1000)}
+    row('相手にぴったり寄せる',snug)
     row('接合する',()=>act(bond,'接合しました'),true)
     let j=w.links.at(-1)
     if(j){text(j.type+'   '+name(j.a)+' → '+name(j.b)+'    '+fmt(j.limit)+' N',j.broken?hot:teal);text('実長 '+fmt(j.length)+'   幅 '+fmt(j.width)+'   深さ '+fmt(j.depth)+' mm')
@@ -285,15 +325,17 @@ function game(canvas,host){
     if(host.goWild)row('冒険に戻る',host.goWild)
     row('新しい作業台',()=>act(()=>{w=scene();selected=el=0;rolling=playing=false;focus()}))
     title('操作')
-    text('右ドラッグ  視点   /   ホイール  拡大')
-    text('WASD  歩く   /   F  選択部材に戻る')
-    text('Ctrl+Z  戻す   /   Space  通電')
+    text('左ドラッグ  回転 / 右ドラッグ  平行移動')
+    text('ホイール  拡大 / G  部材の移動 / F  中央')
+    text('WASD 歩く / 矢印 微動 / Space 通電')
+    text('Ctrl+Z 戻す / Ctrl+Y やり直し / Ctrl+S 保存')
     text('F8  10秒間の描画速度を記録')
     break
   }
  }
 
- function duplicate(){act(()=>choose(appendModule(w,moduleOf(w,selected),[0,0,stats(part()).size[2]+5])))}
+ function center(){let b=stats(part());obj.x=+b.mid[0].toFixed(3);obj.z=+b.mid[2].toFixed(3);if(isLine(op))obj.rise=0}
+ function duplicate(){act(()=>choose(appendModule(w,moduleOf(w,selected),sub(freeSpot(w,...(({lo,hi})=>[hi[0]-lo[0],hi[2]-lo[2]])(footprint(part()))),(({lo,hi})=>[(lo[0]+hi[0])/2,0,(lo[2]+hi[2])/2])(footprint(part()))))))}
  function removePart(){act(()=>{
   if(w.parts.length===1)throw Error('最後の部材は撤去できません')
   w.parts.splice(selected,1)
@@ -325,34 +367,67 @@ function game(canvas,host){
   }
   fieldAt('probe','テスター ＋',1,0,63);fieldAt('ref','テスター −',1,0,63)
  }
- function preview(p,s){
-   if(tab===1){
-    const point=q=>g.project(worldPoint(p,[q[0],s.size[1]+5,q[2]]))
-    let c=[obj.x,0,obj.z],a=point(c),n=rot(Z,obj.angle*rad)
-    let inclined=[1,3,7].includes(op),axis=rot(X,obj.angle*rad),slope=cos(obj.tilt*rad)
-    if(inclined&&abs(slope)>.05){
-     const dy=op===3?obj.deep/2-obj.rise:s.size[1]/2-obj.rise
-     c=add(c,mul(axis,dy*Math.tan(obj.tilt*rad)));a=point(c)
-    }
-    if(a[0]>0&&a[0]<vw&&a[1]>0&&a[1]<vh){
-     ctx.save();ctx.beginPath();ctx.rect(L,top,vw,vh);ctx.clip()
-     if([0,2,4,5].includes(op)){
-      let b=point(add(c,mul(n,220))),d=point(add(c,mul(n,-220)))
-      ctx.setLineDash([6,5]);stroke(L+b[0],top+b[1],L+d[0],top+d[1],hot,2);ctx.setLineDash([])
-     }else if(op===8){
-      let pts=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([dx,dz])=>g.project(worldPoint(p,add([c[0],s.size[1]+3+obj.rise,c[2]],rot([dx*obj.len/2,0,dz*obj.wide/2],obj.angle*rad)))))
-      let prev=pts.at(-1)
-      for(let q of pts){stroke(L+prev[0],top+prev[1],L+q[0],top+q[1],teal,2);prev=q}
-     }else if([1,3,7].includes(op)){
-      const rim=t=>point(add(c,add(mul(axis,obj.r*cos(t)/max(.05,slope)),mul(n,obj.r*sin(t)))))
-      let b=rim(0)
-      for(let j=1;j<=32;j++){let d=rim(j*PI/16);stroke(L+b[0],top+b[1],L+d[0],top+d[1],hot,2);b=d}
-     }
-     let x=L+a[0],y=top+a[1]
-     rect(x-4,y-4,8,8,hot,4);rect(x+10,y-26,114,24,body,3);txt(fmt(obj.x,1)+' , '+fmt(obj.z,1),x+17,y-14,12,hot)
-     ctx.restore()
-    }
-   }
+ // Clickable dimension. Coordinates are relative to the scene.
+ function tag(t,x,y,color,fn){
+  let size=compact?13:12;ctx.font='bold '+size+'px "Noto Sans CJK JP","Yu Gothic",sans-serif'
+  let wide=ctx.measureText(t).width+16,h=compact?28:22
+  x=clip(L+x,L+wide/2+4,R-wide/2-4);y=clip(top+y,top+h/2+4,bottom-h/2-4)
+  rect(x-wide/2,y-h/2,wide,h,'#101a24e8',5)
+  if(fn){ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();ctx.roundRect(x-wide/2,y-h/2,wide,h,5);ctx.stroke();hit.push({soft:true,x:x-wide/2,y:y-h/2-(compact?6:0),w:wide,h:h+(compact?12:0),fn,t})}
+  txt(t,x,y+1,size,color,'center',true)
+ }
+ const tool=gizmos({touch:compact,ctx,mouse:()=>[mx-L,my-top],tag:(t,x,y,c,fn)=>later.push(()=>tag(t,x,y,c,fn)),
+  note:(t,x,y)=>later.push(()=>{ctx.font='bold 12px "Noto Sans CJK JP",sans-serif';ctx.lineWidth=3;ctx.strokeStyle='#101a24cc';ctx.textAlign='left';ctx.textBaseline='middle';ctx.strokeText(t,L+x,top+y);txt(t,L+x,top+y,12,'#ffffff','left',true)}),view})
+ let later=[]
+ const editing=(label,value,fn)=>host.ask(label,value,v=>{if(v!==''&&Number.isFinite(+v))fn(+v)})
+ function preview(p){
+  if(help||ruler||tab!==1&&tab!==3&&tab!==6&&tab!==0)return
+  let state=null,actions=[];later=[]
+  ctx.save();ctx.beginPath();ctx.rect(L,top,vw,vh);ctx.clip();ctx.translate(L,top)
+  if(tab===0){
+   let q=freeSpot(w,obj.len,obj.wide),ghost=stock(mat,obj.len,obj.high,obj.wide,q)
+   tool.wires(ghost,ghost.cells);let S=tool.at(ghost,[0,obj.high/2,0]);later.push(()=>tag('ここに追加  '+obj.len+' × '+obj.wide+' × '+obj.high,S[0],S[1],teal))
+   actions=[['追加',()=>act(()=>{w.parts.push(stock(mat,obj.len,obj.high,obj.wide,freeSpot(w,obj.len,obj.wide)));choose(w.parts.length-1)}),true]]
+   state={say:materials[mat].name}
+  }else if(tab===1&&!grab){
+   state=tool.machine(p,op,obj,now,drag?.handle||(drag?.point?{center:true,id:'point'}:null),editing)
+   actions=[[ops[op]+' 実行',perform,true]]
+  }else if(tab===3){
+   state=tool.joint(w,selected,obj.other-1,[jt,obj.length,obj.amps,obj.speed,obj.tilt,obj.diameter,obj.stress].join(),now,!!drag?.saved,planBond)
+   actions=[['寄せる',snug,false],['接合',()=>act(bond,'接合しました'),true]]
+  }else if(tab===6){
+   let b=stats(p),x=clip(obj.axleX,b.lo[0],b.hi[0]),a=tool.at(p,[x,b.hi[1],b.lo[2]-20]),c=tool.at(p,[x,b.hi[1],b.hi[2]+20])
+   tool.path([a,c],{line:hot,close:false,width:2,dash:[6,4]});later.push(()=>tag('車軸 X '+fmt(x),a[0],a[1],'#ffb066'))
+  }
+  for(let v of guides2){let k=v.k,A=[0,8,0],B=[0,8,0];A[k]=B[k]=v.at;A[2-k]=v.from;B[2-k]=v.to;tool.path([view.project(A),view.project(B)],{line:teal,close:false,width:2,dash:[4,3]})}
+  ctx.restore()
+  for(let f of later)f()
+  later=[]
+  if(state&&!drag)actionBar(state,actions)
+ }
+ function actionBar({say,bad,wait},actions){
+  let h=compact?46:36,y=bottom-h-(compact?8:12),x=R-10,size=compact?15:14
+  for(let [t,fn,main] of actions.slice().reverse()){
+   ctx.font='bold '+size+'px sans-serif';let wide=ctx.measureText(t).width+30
+   x-=wide;button(t,x,y,wide,h,fn,main&&!bad,size);x-=6
+  }
+  if(!say&&!wait)return
+  let room=x-L-(compact?8:18)
+  ctx.font='bold 13px "Noto Sans CJK JP",sans-serif'
+  let wide=min(compact?room:330,ctx.measureText(say||'計算中').width+24)
+  let X=x-wide+2,Y=y
+  if(guideOpen&&!compact){X=R-wide-10;Y=y-34}
+  rect(X,Y,wide,h,'#101a24ee',6);txt(say||'計算中',X+12,Y+h/2,13,bad?hot:pal.text,'left',true,wide-20)
+ }
+ // A loupe shows what the finger covers.
+ function loupe(){
+  if(!compact||!host.surface||!(drag?.handle||drag?.point))return
+  let r=54,h=drag.handle&&!drag.handle.center?drag.spot:null
+  let sx=h?h[0]:mx,sy=h?h[1]:my,x=mx>W/2?r+10:W-r-10,y=r+10,z=2.4,k=r/z
+  ctx.save();ctx.beginPath();ctx.arc(x,y,r,0,2*PI);ctx.fillStyle=body;ctx.fill();ctx.clip()
+  ctx.drawImage(host.surface,(sx-k)*g.W/vw,(sy-k)*g.H/vh,2*k*g.W/vw,2*k*g.H/vh,x-r,y-r,2*r,2*r)
+  ctx.drawImage(canvas,(sx-k)*ui,(sy-k)*ui,2*k*ui,2*k*ui,x-r,y-r,2*r,2*r)
+  ctx.restore();ctx.beginPath();ctx.arc(x,y,r,0,2*PI);ctx.strokeStyle=teal;ctx.lineWidth=3;ctx.stroke()
  }
  function monitor(){
   if(rolling){
@@ -380,9 +455,10 @@ function game(canvas,host){
  function hud(){
   if(compact){
    hit=[]
-   if(!rolling&&!walk)preview(part(),stats(part()))
+   if(!rolling&&!walk)preview(part())
    monitor()
-   if(ruler)for(let q of ruler){let [x,y]=g.project(q);rect(x-5,y-5,10,10,teal,5)}
+   if(ruler)for(let q of ruler){let [x,y]=view.project(q);rect(x-5,y-5,10,10,teal,5)}
+   loupe()
    return
   }
   hit=[]
@@ -392,7 +468,7 @@ function game(canvas,host){
   button('自由工作',240,15,90,36,leaveLab,!challenge&&!help)
   button('ガイド',336,15,85,36,()=>{help=!help;challenge=guideOpen=false},help&&!challenge)
   button('課題',427,15,75,36,()=>{challenge=help=true;guideOpen=false},challenge)
-  button('戻す',W-334,15,86,36,back)
+  button('やり直し',W-426,15,86,36,forward);button('戻す',W-334,15,86,36,back)
   button('保存',W-240,15,75,36,()=>{host.save('w'+obj.slot,serialize(w));info('設計 '+obj.slot+' に保存しました')})
   button(playing?'Ⅱ  停止':'▶  通電',W-155,15,139,36,run,!playing)
   let h=min(77,vh/8)
@@ -410,10 +486,11 @@ function game(canvas,host){
   txt(rolling?'走行試験':walk?'工房内を移動':name(selected)+'   '+materials[p.mat].name,X0+12,top+34,14,pal.text,'left',true)
   button('‹',X0+142,top+20,29,28,()=>choose(selected-1));button('›',X0+176,top+20,29,28,()=>choose(selected+1))
   button(walk?'作業台へ':'視点を戻す  F',R-142,top+16,124,35,focus)
+  if(!rolling&&!walk){button('視点',X0+221,top+16,54,35,()=>grab=false,!grab,13);button('部材を移動  G',X0+279,top+16,108,35,()=>grab=true,grab,13)}
   if(!rolling){
    button(ruler?'計測を終了':'2点計測  M',R-262,top+16,112,35,()=>ruler=ruler?null:[],!!ruler,13)
    if(ruler){
-    let pts=ruler.map(g.project)
+    let pts=ruler.map(view.project)
     let label='測る面を2点クリック'
     if(pts.length===2){
      stroke(L+pts[0][0],top+pts[0][1],L+pts[1][0],top+pts[1][1],teal,2)
@@ -425,8 +502,8 @@ function game(canvas,host){
    }
   }
   if(!rolling&&!walk&&tab!==4){
-   for(let [i,q] of w.parts.entries())if(w.parts.length>1&&!(tab===1&&i===selected)){
-    let b=stats(q),pt=g.project(worldPoint(q,[b.mid[0],b.size[1]+3,b.mid[2]]))
+   for(let [i,q] of w.parts.entries())if(w.parts.length>1&&!((tab===1||tab===3)&&i===selected)&&!(tab===3&&i===obj.other-1)){
+    let b=stats(q),pt=view.project(worldPoint(q,[b.mid[0],b.size[1]+3,b.mid[2]]))
     if(pt[0]>22&&pt[0]<vw-22&&pt[1]>58&&pt[1]<vh-55){
      rect(L+pt[0]-17,top+pt[1]-11,34,22,i===selected?'#fc944de6':'#15212bdb',4)
      txt(name(i),L+pt[0],top+pt[1],12,i===selected?body:pal.text,'center',true)
@@ -435,7 +512,7 @@ function game(canvas,host){
   }
   if(!rolling&&!walk){
    let p=part(),s=stats(p)
-   preview(p,s)
+   preview(p)
    let j=0
    for(let [i,q] of w.parts.entries()){
     if(j>6)break
@@ -460,9 +537,9 @@ function game(canvas,host){
   txt('質量  '+fmt(s.mass,3)+' kg',19,bottom+27,14,teal)
   txt('温度  '+fmt(max(...p.T))+' ℃',173,bottom+27,14)
   button('スナップ  '+(snap?snap+' mm':'OFF'),308,bottom+11,138,32,()=>snap=({0:1,1:5,5:10,10:0})[snap],false,13)
-  txt(rolling?'↑ ↓ 前後   ← → 操舵   V 映像   Esc 帰還':'右ドラッグ  視点    ホイール  拡大    WASD  歩く',470,bottom+27,13,muted,'left',false,W-605)
+  txt(rolling?'↑ ↓ 前後   ← → 操舵   V 映像   Esc 帰還':grab?'部材をドラッグで移動    他の部材の端に吸着    G  終了':'左ドラッグ  回転    右ドラッグ  平行移動    ホイール  拡大    ● をつまんで加工を調整',470,bottom+27,13,muted,'left',false,W-605)
   txt(fps+' fps',W-20,bottom+27,13,teal,'right')
-  if(timer>0&&!help&&!rolling){let x=(L+R)/2;rect(x-190,bottom-98,380,34,body,5);txt(toast,x,bottom-81,14,hot,'center',true,364)}
+  if(timer>0&&!help&&!rolling){let x=(L+R)/2;rect(x-190,bottom-100,380,34,body,5);txt(toast,x,bottom-83,14,hot,'center',true,364)}
   let advice=guideOpen||challenge?guidance(w,lesson,selected,playing,rolling,experiments):null
   if(originalBench)button('元の作業台へ',514,15,116,36,leaveLab)
   if(guideOpen&&!help){
@@ -517,6 +594,13 @@ function game(canvas,host){
    }
   }
   now+=elapsed;timer-=dt;frames++
+  if(hold&&now>=hold.next){hold.next=now+.06;repeat(hold.fn)}
+  if(host.surface&&!host.steady){
+   still+=elapsed
+   if(still>.3&&quality<fullQuality())setQuality(fullQuality())
+   else if(busy>2)setQuality(fullQuality()*[1,.8,.64,.5][live])
+  }
+  const started=performance.now()
   if(now-clock>=1){fps=round(frames/(now-clock));frames=0;clock=now}
   if(playing){
    let link
@@ -551,12 +635,19 @@ function game(canvas,host){
   }
   if(rolling){aim=[w.car.x*1000,-780,w.car.z*1000];pos=add(aim,rot([0,600,880],w.car.a))}
   let k=pos.join()+aim.join()+rolling+walk
-  let signature=w.parts.map(p=>[stats(p),p.a,...p.pos,p.broken,...p.T,...(p.oxide2||[])])
+  let mark=null,wantMark=''
+  if(!rolling&&!walk&&!help&&tab===1&&!grab&&!ruler){
+   let line=max(.35,D*.0011)
+   wantMark=[selected,op,line,obj.x,obj.z,obj.rise,obj.angle,obj.tilt,obj.r,obj.deep,obj.deg,obj.len,obj.wide,obj.step].join()
+   let fn=toolMark(part(),op,obj,line);if(fn)mark={id:selected,fn}
+  }
+  let signature=w.parts.map(p=>[stats(p),p.a,...p.pos,p.broken,...p.T,...(p.oxide2||[]),p.cells])
+  signature.push([wantMark])
   let staticWork=k===cache&&workCache&&signature.length===workState.length&&signature.every((s,i)=>s.every((v,j)=>v===workState[i][j]))
   if(!staticWork)workCache=null
   if(k!==cache){
    g.look(pos,aim,rolling||walk?65:compact?2*Math.atan(Math.tan(24*rad)*max(1,vh/vw))/rad:48);if(rolling)simpleRoom(g);else room(g,true)
-   if(!rolling){base=g.save(base);cache=k}else cache=null
+   if(!rolling){base=g.save(base);targets.forEach(t=>{if(t.g===g)t.base=base});cache=k}else cache=null
   }else if(!workCache)g.load(base)
   // Thermal dilation, camera and transforms are part of staticWork.
   // Electrical and moving hardware can still change over a stationary part.
@@ -568,60 +659,151 @@ function game(canvas,host){
   ]
   let repaint=!staticWork||!fixtureState||fixtures.length!==fixtureState.length||fixtures.some((v,i)=>v!==fixtureState[i])
   if(!workCache&&!rolling){
-   drawParts(g,w,false,'body');workCache=bodyBuffer=g.save(bodyBuffer);workState=signature
+   drawParts(g,w,false,'body',mark);workCache=bodyBuffer=g.save(bodyBuffer)
+   targets.forEach(t=>{if(t.g===g)t.body=bodyBuffer});workState=signature
   }
   if(repaint){
    if(staticWork)g.load(workCache)
    drawParts(g,w,rolling,rolling?'all':'fixtures')
    fixtureState=fixtures
   }
-  if(repaint||!host.surface)sceneCtx.putImageData(image,L,top)
+  if(repaint||!host.surface)sceneCtx.putImageData(image,host.surface?0:L,host.surface?0:top)
+  if(host.surface&&repaint){
+   still=0;busy++
+   let cost=performance.now()-started
+   slow=clip(slow+(cost>18?1:cost<7?-.1:-.02),-5,4)
+   if(slow>=4&&live<3){live++;slow=0}else if(slow<=-5&&live>0){live--;slow=0}
+  }else busy=0
   hud()
  }
- function down(x,y,right=false){
-  mx=x;my=y
-  for(let b of [...hit].reverse())if(x>=b.x&&y>=b.y&&x<b.x+b.w&&y<b.y+b.h){
-   try{b.fn()}catch(e){info(e.message)}return
+ // Put the tool where the pointer meets the visible surface.
+ function placeAt(x,y){
+  let p=part(),b=stats(p),q=view.id(x-L,y-top)===selected?view.pick(x-L,y-top):null,real=!!q
+  let pose=toolPose(p,op,obj)
+  if(!q)q=view.ray(x-L,y-top,toBench(p,pose.P)[1])
+  q=fromBench(p,q)
+  if(!q.every(Number.isFinite))return
+  const step=(v,k)=>snap?b.lo[k]+round((v-b.lo[k])/snap)*snap:v
+  tool.setSnap(null)
+  let n=null
+  if(real&&tab===1&&(isRound(op)||op===8)){
+   n=faceNormal(p,q,unit(sub(q,fromBench(p,view.eye()))))
+   if(n&&n[1]>-.2&&isRound(op)){
+    let face=n.map(v=>v.toFixed(2)).join()
+    if(face!==lastFace){
+     lastFace=face
+     let tilt=round(Math.acos(clip(n[1],-1,1))/rad*10)/10
+     if(tilt<1)settleTilt(),lastFace=face
+     else{obj.tilt=min(90,tilt);obj.angle=round(Math.atan2(n[2],n[0])/rad*10)/10}
+     obj.rise=0
+    }
+   }
+  }
+  if(tab===1&&isRound(op)&&abs(obj.tilt)>=45){
+   let u=rot(Z,obj.angle*rad),along=dot(q,u),want=snap?round(along/snap)*snap:along
+   if(real){q=add(q,mul(u,want-along));obj.x=+q[0].toFixed(3);obj.z=+q[2].toFixed(3);obj.rise=+(clip(step(q[1],1),b.lo[1]+.1,b.hi[1]-.1)-b.mid[1]).toFixed(3)}
+   return
+  }
+  if(tab===1&&pose.flat){if(real)obj.rise=+(q[1]-b.mid[1]).toFixed(1);return}
+  if(snap&&(!n||n[1]>.7)){
+   let near=null
+   for(let f of features(p)){let s=view.project(toBench(p,f.q)),d=hypot(s[0]-x+L,s[1]-y+top);if(d<(compact?18:9)&&(!near||d<near.d))near={...f,d}}
+   if(near){obj.x=+near.q[0].toFixed(3);obj.z=+near.q[2].toFixed(3);tool.setSnap(near.name);return}
+  }
+  obj.x=+clip(step(q[0],0),b.lo[0],b.hi[0]).toFixed(2);obj.z=+clip(step(q[2],2),b.lo[2],b.hi[2]).toFixed(2)
+ }
+ function tapPart(i,x,y){
+  if(tab===3&&i!==selected){obj.other=i+1;return info('相手を #'+(i+1)+' にしました')}
+  if(i!==selected)choose(i)
+  if(tab===6){let q=fromBench(part(),view.pick(x-L,y-top));obj.axleX=round(q[0]/(snap||1))*(snap||1);return}
+  placeAt(x,y)
+ }
+ function handleAt(x,y){
+  if(tab!==1||grab||help||rolling||walk||ruler||x<L||y<top||x>=R||y>=bottom)return null
+  if(hit.some(b=>!b.soft&&x>=b.x&&y>=b.y&&x<b.x+b.w&&y<b.y+b.h))return null
+  return tool.hit(part(),op,obj,x-L,y-top)
+ }
+ // how: false = pointer tool, true = orbit, 'pan' = slide the view.
+ function down(x,y,how=false){
+  mx=x;my=y;drag=null;hold=null
+  let h=how?null:handleAt(x,y)
+  if(!h&&!(compact&&how))for(let b of [...hit].reverse())if(x>=b.x&&y>=b.y&&x<b.x+b.w&&y<b.y+b.h){
+   if(b.soft){drag={x,y,A,B,tap:-1,press:b.fn};return}
+   try{b.fn()}catch(e){info(e.message)}
+   if(b.rep)hold={fn:b.fn,next:now+.4}
+   return
   }
   if(help||rolling||x<L||y<top||x>=R||y>=bottom)return
-  if(ruler&&!right){
-   let q=g.pick(x-L,y-top)
+  if(how==='pan'){drag={x,y,pan:true};return}
+  if(ruler&&!how){
+   let q=view.pick(x-L,y-top)
    if(q){if(ruler.length===2)ruler=[];ruler.push(q)}
    return
   }
-  let idx=g.ids[Math.floor(y-top)*vw+Math.floor(x-L)]-1
-  if(walk&&!right&&idx>=0){choose(idx);focus();return}
-  if(right||idx<0||walk){drag={x,y,A,B};return}
-  choose(idx)
-  let p=part(),s=stats(p),h=p.pos[1]+s.size[1]+3,q=g.ray(x-L,y-top,h),d=rot(sub(q,p.pos),-p.a)
-  let fix=a=>snap?round(a/snap)*snap:+a.toFixed(2)
-  obj.x=fix(d[0]);obj.z=fix(d[2])
-  drag={x,y,h,q,pos:p.pos.slice(),fix}
+  if(h){
+   drag={x,y,handle:h,point:!!h.center,off:[h.s[0]+L-x,h.s[1]+top-y],spot:[h.s[0]+L,h.s[1]+top]};return
+  }
+  let idx=view.id(x-L,y-top)
+  if(walk&&!how&&idx>=0){choose(idx);focus();return}
+  if(how||idx<0||walk||!grab){drag={x,y,A,B,tap:!how&&!walk&&idx>=0?idx:-1};return}
+  if(idx!==selected)choose(idx)
+  let p=part(),height=view.pick(x-L,y-top)[1]
+  drag={x,y,h:height,q:view.ray(x-L,y-top,height),pos:p.pos.slice()}
  }
  function move(x,y){
   mx=x;my=y
   if(!drag)return
   let d=drag
+  if(d.pan){pan(x-d.x,y-d.y,1);d.x=x;d.y=y;return}
+  if(d.handle){
+   let X=x+d.off[0],Y=y+d.off[1],h=d.handle,p=part()
+   if(h.center)placeAt(X,Y)
+   else if(h.aim)Object.assign(obj,tool.aim(p,h,X-L,Y-top,snap))
+   else obj[h.key]=tool.solve(p,h,X-L,Y-top,snap)
+   let q=h.center||h.aim?null:tool.at(p,h.at(obj[h.key]))
+   d.spot=q?[q[0]+L,q[1]+top]:[X,Y];d.moved=true
+   return
+  }
+  if(!d.moved&&hypot(x-d.x,y-d.y)<4)return
+  d.moved=true
   if(!d.q){A=d.A-(x-d.x)*.008;B=clip(d.B+(y-d.y)*.008,walk?-1.4:.05,1.55);return}
-  if(hypot(x-d.x,y-d.y)<4)return
   if(!d.saved){checkpoint();d.saved=true}
-  let delta=sub(g.ray(x-L,y-top,d.h),d.q)
-  displace(w,rigidIsland(w,selected),sub(add(d.pos,delta.map(d.fix)),part().pos))
+  let ids=rigidIsland(w,selected),fix=v=>snap?round(v/snap)*snap:+v.toFixed(2)
+  let raw=sub(view.ray(x-L,y-top,d.h),d.q);raw[1]=0
+  let have=sub(part().pos,d.pos),step=sub(raw,have),tol=(compact?16:9)*D*2*Math.tan(24*rad)/min(vw,vh)
+  let near=alignTo(w,ids,step,snap?tol:0),out=step.map((v,k)=>near.lines.some(l=>l.k===k)?near.delta[k]:fix(raw[k])-have[k])
+  out[1]=0;guides2=near.lines
+  displace(w,ids,out)
+ }
+ function up(cancel=false){
+  let d=drag;drag=hold=null;guides2=[];tool.setSnap(null)
+  if(!d||cancel===true||d.moved)return
+  if(d.press)d.press();else if(d.tap>=0)tapPart(d.tap,d.x,d.y)
  }
  function press(k,on,ctrl=false){
   k=k.toLowerCase().replace('arrow','')
+  if(on&&ctrl){
+   if(k==='z')back();else if(k==='y')forward();else if(k==='s'){host.save('w'+obj.slot,serialize(w));info('設計 '+obj.slot+' に保存しました')}
+   return
+  }
   key[k]=on?1:0
   if(!on)return
   if(k==='v'&&rolling)fpvMode=!fpvMode
   else if(k==='m'&&!rolling)ruler=ruler?null:[]
   else if(k==='f8')benchmark=benchmark?null:{ms:0,times:[],W,H}
-  else if(ctrl&&k==='z')back()
+  else if(k==='g'&&!rolling&&!walk)grab=!grab
   else if(k==='f'||k==='escape'){help=false;ruler=null;focus()}
   else if(k===' ')run()
-  else if(k==='enter'&&tab===1&&!help)act(process,ops[op]+'しました')
-  else if('wasd'.includes(k)&&!rolling){if(!walk){walk=true;B=.25;A=0}}
+  else if(k==='enter'&&tab===1&&!help)perform()
+  else if(['up','down','left','right'].includes(k)&&!rolling&&!walk&&(tab===1||grab))nudge(k)
+  else if(k.length===1&&'wasd'.includes(k)&&!rolling){if(!walk){walk=true;B=.25;A=0}}
   else if(k==='tab')choose(selected+1)
   else if(k==='delete')removePart()
+ }
+ function nudge(k){
+  let s=snap||.1,d=[k==='left'?-s:k==='right'?s:0,0,k==='up'?-s:k==='down'?s:0]
+  if(grab)act(()=>displace(w,rigidIsland(w,selected),d),'微動 '+s+' mm')
+  else{obj.x=+(obj.x+d[0]).toFixed(3);obj.z=+(obj.z+d[2]).toFixed(3)}
  }
  function controls(){
   entries=[]
@@ -631,7 +813,7 @@ function game(canvas,host){
   let readout=ruler?(ruler.length===2?fmt(norm(sub(...ruler)),2)+' mm':'測る面を2点タップ'):timer>0?toast:materials[part().mat].name+'   '+fmt(stats(part()).mass,3)+' kg   '+fmt(max(...part().T))+' ℃'
   return {items,readout,tab,rolling,playing,walk,fpvMode,ruler:!!ruler,advice,lab:!!originalBench,snap,selected,count:w.parts.length,scope:w.scope,
    invoke(fn){try{fn()}catch(e){info(e.message)}},
-   select:i=>{tab=i},choose,back,run,focus,
+   select:i=>{tab=i},choose,back,forward,run,focus,grab,setGrab:v=>{grab=v;if(v)ruler=null},quick:tab===0||tab===1||tab===3,repeat,
    start:i=>{lesson=i;openLab()},leaveLab,
    view:(a,b)=>{focus();A=a;B=b},
    snapNext:()=>snap=({0:1,1:5,5:10,10:0})[snap],
@@ -640,20 +822,29 @@ function game(canvas,host){
    save:()=>{host.save('w'+obj.slot,serialize(w));info('保存しました')}
   }
  }
- function resize(width,height){
-  if(!compact||width===W&&height===H)return
-  W=R=vw=canvas.width=width;H=bottom=vh=canvas.height=height
-  if(host.surface){host.surface.width=W;host.surface.height=H}
-  image=sceneCtx.createImageData(W,H);g=raster(W,H,new Uint32Array(image.data.buffer))
-  cache=base=workCache=bodyBuffer=fixtureState=null
+ function resize(width,height,scale=1){
+  if(width===W&&height===H&&scale===ui)return
+  W=width;H=height;ui=scale;drag=null
+  canvas.width=round(W*ui);canvas.height=round(H*ui);ctx.setTransform(ui,0,0,ui,0,0)
+  layout()
  }
- function pan(dx,dy,ratio){
+ // Scaling the camera about the point under the pointer keeps that point still.
+ function zoom(factor,x,y){
+  let d=clip(D*factor,70,4000),k=d/D
+  if(x!==undefined&&!walk&&!rolling&&x>=L&&x<R&&y>=top&&y<bottom){
+   let q=view.pick(x-L,y-top)
+   if(!q||norm(sub(q,target))>D*1.5)q=view.ray(x-L,y-top,target[1])
+   if(q.every(Number.isFinite)&&norm(sub(q,target))<D*3)target=add(target,mul(sub(q,target),1-k))
+  }
+  D=d
+ }
+ function pan(dx,dy,ratio,x,y){
   if(walk||rolling)return
   let span=2*D*Math.tan(24*rad)/min(vw,vh)
   target=add(target,rot([-dx*span,dy*span*cos(B),-dy*span*sin(B)],-A))
-  D=clip(D/ratio,70,4000)
+  zoom(1/ratio,x,y)
  }
- return {controls,resize,pan,render,down,move,up:()=>drag=null,press,wheel:d=>D=clip(D*exp(d*.001),70,4000),world:()=>w,buttons:()=>hit}
+ return {controls,resize,pan,render,down,move,up,press,wheel:(d,x,y)=>zoom(exp(clip(d,-400,400)*.001),x,y),grip:(x,y)=>!!handleAt(x,y),grabbing:()=>grab,probe:(x,y)=>{let q=view.pick(x-L,y-top);return q&&fromBench(part(),q)},world:()=>w,buttons:()=>hit,tool:()=>({...obj,op,selected}),spot:(i,q)=>{let a=view.project(toBench(w.parts[i],q));return [a[0]+L,a[1]+top]},handles:()=>tool.list(part(),op,obj).map(h=>({id:h.id,x:h.s[0]+L,y:h.s[1]+top}))}
 }
 if(typeof document!=='undefined'&&!new URLSearchParams(location.search).has('bench')){
  document.title='FORGE | 風の開拓地'
@@ -670,30 +861,61 @@ if(typeof document!=='undefined'&&!new URLSearchParams(location.search).has('ben
   let buttons=dlg.querySelectorAll('button');buttons[0].onclick=()=>{accept(area.value);dlg.close()};buttons[1].onclick=()=>dlg.close()
   document.body.append(dlg);dlg.onclose=()=>dlg.remove();dlg.showModal();area.focus()
  }
- function resize(){
-  let s=max(1120/innerWidth,760/innerHeight)
-  canvas.width=round(innerWidth*s);canvas.height=round(innerHeight*s)
+ // Number pad: works with a keyboard, and without one on phones.
+ function ask(label,value,accept){
+  const dlg=document.createElement('dialog');dlg.className='pad'
+  dlg.innerHTML='<style>.pad{margin:auto;padding:18px;width:min(290px,84vw);background:#17232e;color:#eef6fa;border:1px solid #506070;border-radius:14px;font:15px sans-serif}.pad::backdrop{background:#0008}.pad input{box-sizing:border-box;width:100%;margin:10px 0;padding:10px;font:22px monospace;text-align:right;color:#72efd5;background:#09121a;border:1px solid #506070;border-radius:8px}.pad div{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.pad button{min-height:46px;border:0;border-radius:8px;background:#2b3d4d;color:#fff;font:600 17px sans-serif;touch-action:manipulation}.pad .ok{background:#ff964c;color:#18212b}</style><label></label><input><div></div>'
+  let input=dlg.querySelector('input'),fresh=true,done=ok=>{let v=input.value;dlg.close();if(ok)accept(v.replace(/[０-９．－]/g,c=>String.fromCharCode(c.charCodeAt(0)-65248)).replace(/[−ー]/g,'-').trim())}
+  dlg.querySelector('label').textContent=label;input.value=value
+  if(touch)input.readOnly=true
+  for(let t of ['7','8','9','⌫','4','5','6','±','1','2','3','取消','0','.','C','決定']){
+   let b=document.createElement('button');b.textContent=t;if(t==='決定')b.className='ok';dlg.querySelector('div').append(b)
+   b.onclick=()=>{
+    if(t==='決定')return done(true)
+    if(t==='取消')return done(false)
+    if(t==='C')input.value='';else if(t==='⌫')input.value=input.value.slice(0,-1)
+    else if(t==='±')input.value=input.value.startsWith('-')?input.value.slice(1):'-'+input.value
+    else input.value=(fresh?'':input.value)+t
+    fresh=false
+   }
+  }
+  input.onkeydown=e=>{fresh=false;if(e.key==='Enter'&&!e.isComposing){e.preventDefault();done(true)}}
+  document.body.append(dlg);dlg.onclose=()=>dlg.remove();dlg.showModal();if(!touch){input.focus();input.select()}
  }
- const touch=new URLSearchParams(location.search).get('touch')==='1'||navigator.maxTouchPoints>0||innerWidth<850
- if(touch)canvas.width=canvas.height=400
- else resize()
- const surface=createCanvas(canvas.width,canvas.height)
+ // A laptop with a touch screen still has a mouse: ask for the primary pointer.
+ const wish=new URLSearchParams(location.search).get('touch')
+ const touch=wish==='1'||wish!=='0'&&(matchMedia('(pointer: coarse)').matches||innerWidth<700||/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1)
+ function sizes(){
+  let s=max(1120/innerWidth,760/innerHeight,.8)
+  return [round(innerWidth*s),round(innerHeight*s),min(devicePixelRatio||1,2)/s]
+ }
+ const size=touch?[400,400,1]:sizes(),surface=createCanvas(1,1)
+ canvas.width=round(size[0]*size[2]);canvas.height=round(size[1]*size[2])
  canvas.before(surface)
- surface.style.cssText='position:fixed;inset:0;pointer-events:none'
- canvas.style.cssText='position:relative'
- const host={touch,surface,goWild:()=>{location.search=''},record:report=>{
+ surface.style.cssText='position:fixed;pointer-events:none;image-rendering:auto'
+ canvas.style.cssText='position:relative;touch-action:none'
+ let shape=size
+ const host={touch,surface,size,goWild:()=>{location.search=''},record:report=>{
   const link=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(report)],{type:'application/json'}))
   link.href=url;link.download='Forge-timing.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
- },canvas:createCanvas,edit:editor,ask:(t,v,f)=>{let a=prompt(t,v);if(a!==null)f(a)},save:(k,s)=>localStorage.setItem('forge1:'+k,s),load:k=>{let s=localStorage.getItem('forge1:'+k);if(!s)throw Error('このスロットには保存がありません');return s}}
+ },place(x,y,w,h){
+  if(touch)return
+  let k=100/shape[0],v=100/shape[1]
+  Object.assign(surface.style,{left:x*k+'vw',top:y*v+'vh',width:w*k+'vw',height:h*v+'vh'})
+ },canvas:createCanvas,edit:editor,ask,save:(k,s)=>localStorage.setItem('forge1:'+k,s),load:k=>{let s=localStorage.getItem('forge1:'+k);if(!s)throw Error('このスロットには保存がありません');return s}}
  let app=game(canvas,host),last=performance.now()
  if(touch)mountTouch(app,canvas,surface)
  else{
- const coords=e=>[e.clientX*canvas.width/innerWidth,e.clientY*canvas.height/innerHeight]
- canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);app.down(...coords(e),e.button!==0)}
- canvas.onpointermove=e=>app.move(...coords(e));canvas.onpointerup=canvas.onpointercancel=app.up
- canvas.oncontextmenu=e=>e.preventDefault();canvas.onwheel=e=>app.wheel(e.deltaY)
+  const coords=e=>[e.clientX*shape[0]/innerWidth,e.clientY*shape[1]/innerHeight]
+  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);e.preventDefault();app.down(...coords(e),e.button===0&&!e.shiftKey?false:'pan')}
+  canvas.onpointermove=e=>app.move(...coords(e))
+  canvas.onpointerup=()=>app.up();canvas.onpointercancel=()=>app.up(true)
+  canvas.oncontextmenu=e=>e.preventDefault()
+  canvas.addEventListener('wheel',e=>{e.preventDefault();app.wheel(e.deltaY*(e.deltaMode===1?30:1)*(e.ctrlKey?4:1),...coords(e))},{passive:false})
+  window.addEventListener('resize',()=>{shape=sizes();app.resize(...shape)})
  }
- window.onkeydown=e=>{if(document.querySelector('dialog'))return;if(e.key==='Tab'||e.key===' ')e.preventDefault();if(!e.repeat)app.press(e.key,true,e.ctrlKey||e.metaKey)}
+ window.onkeydown=e=>{if(document.querySelector('dialog'))return;let combo=e.ctrlKey||e.metaKey;if(e.altKey)return;if(e.key==='Tab'||e.key===' '||combo&&'szy'.includes(e.key.toLowerCase()))e.preventDefault()
+  if(combo&&e.shiftKey&&e.key.toLowerCase()==='z')return app.press('y',true,true);if(!e.repeat)app.press(e.key,true,combo)}
  window.onkeyup=e=>app.press(e.key,false)
  window.onblur=()=>{for(let k of ['w','s','a','d','up','down','left','right'])app.press(k,false)}
  function update(time){let elapsed=max(0,(time-last)/1000);last=time;app.render(min(elapsed,.05),elapsed);requestAnimationFrame(update)}

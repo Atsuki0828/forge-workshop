@@ -31,22 +31,29 @@ function cylinder(at,axis,r,depth,steps=24){
  }
  return planes
 }
+// A 32-sided cutter with the cross-section area of the true circle.
+const boreSides=32,boreScale=sqrt(PI/(boreSides*Math.tan(PI/boreSides)))
 function bore(p,at,r,axis=Y,depth=2000){
- let result=removeTool(p.cells,cylinder(at,axis,r,depth))
+ let result=removeTool(p.cells,cylinder(at,axis,r*boreScale,depth,boreSides))
  if(!result.length||abs(measure(result).V-measure(p.cells).V)<1e-6)throw Error('加工位置または径を調整してください')
  p.cells=result
 }
 function bend(p,n,h,degrees){
  let b=bounds(p.cells),theta=degrees*rad,arc=abs(theta)*b.size[1]*3
  if(!theta||!arc)return
- let left=h-arc/2,right=h+arc/2,C=p.cells
+ let left=h-arc/2,C=p.cells
  for(let i=0;i<=12;i++)C=split(C,n,left+i*arc/12).flat()
- let R=arc/theta
- p.cells=mapSolid(C,q=>{
+ p.cells=mapSolid(C,bendMap(b,n,h,degrees))
+}
+function bendMap(b,n,h,degrees){
+ let theta=degrees*rad,arc=abs(theta)*b.size[1]*3
+ if(!arc)return q=>q
+ let left=h-arc/2,right=h+arc/2,R=arc/theta
+ return q=>{
   let x=dot(q,n),y=q[1]-b.mid[1],a=clip(x-left,0,arc)/R,tail=max(0,x-right)
   if(x<=left)return q
   return add(add(q,mul(n,left+(R-y)*sin(a)+tail*cos(a)-x)),mul(Y,(R-y)*(1-cos(a))+tail*sin(a)))
- })
+ }
 }
 function forge(p,n,h,workJ){
  let b=stats(p),m=materials[p.mat]

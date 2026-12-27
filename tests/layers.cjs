@@ -7,10 +7,10 @@ const surface=create(),overlay=create(),flat=create(),base=surface.getContext('2
 let paints=0
 const send=base.putImageData.bind(base)
 base.putImageData=(...args)=>{paints++;send(...args)}
-const apps=[game(overlay,{canvas:createCanvas,surface}),game(flat,{canvas:createCanvas})]
+const apps=[game(overlay,{canvas:createCanvas,surface,steady:true}),game(flat,{canvas:createCanvas})]
 function render(){
  for(let app of apps)app.render(.016)
- let a=base.getImageData(160,240,600,220),b=flat.getContext('2d').getImageData(160,240,600,220)
+ let a=base.getImageData(160-90,240-66,600,220),b=flat.getContext('2d').getImageData(160,240,600,220)
  // HUD is transparent over most of this region
  let mask=overlay.getContext('2d').getImageData(160,240,600,220).data
  let count=0
@@ -29,17 +29,11 @@ function click(t){
  }
  render()
 }
-render();render();click('穴あけ')
-assert.equal(paints,1)
-click('穴あけする  Enter')
-assert.equal(paints,2)
-click('戻す')
-assert.equal(paints,3)
-click(4);click('＋ 配置')
-assert.equal(paints,4)
-click('抵抗');click('＋ 配置');click('端子を反転')
-assert.equal(paints,6)
+render();render();let step=(name,n)=>{let at=paints;click(name);assert.equal(paints-at,n,String(name))}
+step('穴あけ',1);step('穴あけする  Enter',1);step('戻す',1)
+step(4,1);step('＋ 配置',1);step('抵抗',0);step('＋ 配置',1);step('端子を反転',1)
+let at=paints
 for(let app of apps)app.wheel(200)
 render();render()
-assert.equal(paints,7)
+assert.equal(paints-at,1)
 console.log('Layered 3D rendering, camera, pins, undo and cache invalidation OK')

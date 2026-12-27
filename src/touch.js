@@ -7,14 +7,15 @@ function gestures(app,mode){
  }
  function start(id,x,y){
   fingers.set(id,{x,y,x0:x,y0:y})
-  if(fingers.size>1){app.up();multi=true;drag=false}
+  if(fingers.size>1){app.up(true);multi=true;drag=false}
+  else if(app.grip?.(x,y)){drag=true;app.down(x,y)}
  }
  function move(id,x,y,scale=1){
   let p=fingers.get(id);if(!p)return
   if(multi){
    if(fingers.size===2){
     let a=pair();p.x=x;p.y=y
-    let b=pair();app.pan(b[0]-a[0],b[1]-a[1],b[2]/a[2])
+    let b=pair();app.pan(b[0]-a[0],b[1]-a[1],b[2]/a[2],...b)
    }
    return
   }
@@ -26,10 +27,10 @@ function gestures(app,mode){
  function end(id,cancel=false){
   let p=fingers.get(id);if(!p)return
   if(!cancel&&!drag&&!multi)app.down(p.x0,p.y0)
-  app.up();fingers.delete(id)
+  app.up(cancel);fingers.delete(id)
   if(!fingers.size)multi=drag=false
  }
- return {start,move,end,clear(){fingers.clear();multi=drag=false;app.up()}}
+ return {start,move,end,clear(){fingers.clear();multi=drag=false;app.up(true)}}
 }
 function mountTouch(app,canvas,surface){
  const el=(tag,parent,cls='',label='')=>{
@@ -46,8 +47,8 @@ function mountTouch(app,canvas,surface){
  .head{grid-area:head}.head b{color:var(--mint);letter-spacing:1px;padding:0 6px}
  .stage{grid-area:scene;position:relative;overflow:hidden}
  .stage canvas{position:absolute!important;inset:0;width:100%;height:100%;touch-action:none}
- .stage output,.stage aside{position:absolute;left:9px;background:#101922e8;border-radius:9px;padding:6px 10px;pointer-events:none;max-width:88%;font-size:13px}
- .stage output{top:9px;color:var(--mint)}.stage aside{bottom:9px}
+ .stage output,.stage aside{position:absolute;left:9px;background:#101922e8;border-radius:9px;padding:6px 10px;pointer-events:none;max-width:calc(100% - 38px);font-size:13px}
+ .stage output{top:9px;color:var(--mint)}.stage aside{bottom:9px}.stage aside.high{bottom:auto;top:46px}
  .bar{grid-area:bar}.tabs{grid-area:tabs;background:#172531}
  .tabs button{flex:1;padding:0 8px}
  .panel{grid-area:panel;overflow-y:auto;background:#192633;overscroll-behavior:contain}
@@ -72,7 +73,7 @@ function mountTouch(app,canvas,surface){
  stage.append(surface,canvas)
  let readout=el('output',stage),hint=el('aside',stage),drive=el('div',stage,'drive')
  let bar=el('div',root,'bar rail'),tabs=el('nav',root,'tabs rail'),pane=el('div',root,'panel'),box=el('section',pane)
- let state=app.controls(),mode='orbit',guide=false,closed=false,oldKey='',rows=[],lastRoll=false
+ let state=app.controls(),guide=false,closed=false,oldKey='',rows=[],lastRoll=false
  function action(fn){state.invoke(fn);refresh()}
  function button(parent,text,fn){
   let b=el('button',parent,'',text)
@@ -85,6 +86,7 @@ function mountTouch(app,canvas,surface){
  el('b',head,'','FORGE')
  let panel=button(head,'全画面',()=>show(closed))
  button(head,'戻す',()=>state.back())
+ button(head,'やり直し',()=>state.forward())
  button(head,'保存',()=>state.save())
  let power=button(head,'通電',()=>state.run())
  let help=button(head,'ガイド',()=>{guide=!guide;show(true);pane.scrollTop=0})
@@ -92,12 +94,12 @@ function mountTouch(app,canvas,surface){
   state.select(i);guide=false;show(true);pane.scrollTop=0
  }
  let tabButtons=toolsJP.map((t,i)=>button(tabs,t,()=>chooseTab(i)))
- let rotate=button(bar,'視点',()=>{mode='orbit';if(state.ruler)app.press('m',true)})
- let move=button(bar,'移動',()=>{mode='move';if(state.ruler)app.press('m',true)})
- button(bar,'中央',()=>{state.home();mode='orbit'})
+ let rotate=button(bar,'視点',()=>{state.setGrab(false);if(state.ruler)app.press('m',true)})
+ let move=button(bar,'移動',()=>state.setGrab(true))
+ button(bar,'中央',()=>state.home())
  button(bar,'上面',()=>state.view(0,PI/2-.001))
- let ruler=button(bar,'計測',()=>{mode='orbit';app.press('m',true)})
- let walking=button(bar,'歩く',()=>{if(state.walk)state.home();else state.walkOn();mode='orbit'})
+ let ruler=button(bar,'計測',()=>{state.setGrab(false);app.press('m',true)})
+ let walking=button(bar,'歩く',()=>{if(state.walk)state.home();else state.walkOn()})
  let snap=button(bar,'スナップ',()=>state.snapNext())
  let video=button(bar,'映像',()=>app.press('v',true));bar.prepend(video)
  let leave=button(bar,'帰還',()=>state.home());bar.prepend(leave)
@@ -111,16 +113,26 @@ function mountTouch(app,canvas,surface){
   }
  }
  function release(){for(let k of pressed.values())app.press(k,false);pressed.clear()}
+ // Hold − or + to keep stepping. One Undo restores the value before the press.
+ function longPress(b,fn){
+  let timer,ran=false,click=b.onclick
+  const stop=()=>{clearTimeout(timer);timer=null}
+  const again=()=>{state.repeat(fn,!ran);ran=true;refresh();timer=setTimeout(again,70)}
+  b.onpointerdown=()=>{ran=false;stop();timer=setTimeout(again,400)}
+  b.onpointerup=b.onpointercancel=b.onpointerleave=stop
+  b.onclick=e=>{if(ran){ran=false;return}click(e)}
+  b.oncontextmenu=e=>e.preventDefault()
+ }
  let scope,partLabel
  function rebuild(){
   box.replaceChildren();rows=[];scope=null
   let line=()=>el('article',box)
   if(guide){
    el('h3',box,'','操作と練習台')
-   el('p',box,'','タップで加工点を指定。1本指で回転、2本指で拡大・平行移動。「移動」に切り替えると部材をドラッグできます。数値を押すと直接入力できます。')
+   el('p',box,'','材料の上の丸いつまみを指で動かすと、位置・向き・大きさが変わります。赤い部分が削られ、右下の「実行」で加工します。何もない所を1本指で回転、2本指で拡大・平行移動。「移動」に切り替えると部材をドラッグできます。寸法の札や数値を押すと直接入力できます。')
    if(state.lab)button(line(),'元の作業台へ',()=>{state.leaveLab();guide=false})
    el('p',box,'','練習台を選ぶと自由工作を一時保管します。別の練習に切り替えると、今の練習台はリセットされます。')
-   guides.forEach(([name],i)=>button(line(),(i+1)+'  '+name,()=>{state.start(i);guide=false;mode='orbit';pane.scrollTop=0}))
+   guides.forEach(([name],i)=>button(line(),(i+1)+'  '+name,()=>{state.start(i);guide=false;pane.scrollTop=0}))
    return
   }
   let sel=line()
@@ -133,6 +145,7 @@ function mountTouch(app,canvas,surface){
   state.items.forEach((o,i)=>{
    if(abs(o.y-last)>4){row=line();last=o.y}
    let b=o.fn?button(row,'',()=>state.items[i].fn()):el('span',row)
+   if(o.rep)longPress(b,()=>state.items[i].fn())
    rows.push(b)
   })
  }
@@ -150,12 +163,13 @@ function mountTouch(app,canvas,surface){
   power.textContent=state.playing?'停止':'通電'
   power.classList.toggle('active',state.playing)
   snap.textContent='刻み '+(state.snap?state.snap+' mm':'なし')
-  rotate.classList.toggle('active',mode==='orbit'&&!state.ruler)
-  move.classList.toggle('active',mode==='move')
+  rotate.classList.toggle('active',!state.grab&&!state.ruler)
+  move.classList.toggle('active',state.grab)
   ruler.classList.toggle('active',state.ruler)
   help.classList.toggle('active',guide)
   readout.textContent='#'+(state.selected+1)+'  '+state.readout
-  hint.textContent=state.advice?.hint||(mode==='move'?'部材をドラッグして移動':state.ruler?'2点をタップ':'1本指で回転 ・ 2本指で拡大と移動')
+  hint.textContent=state.advice?.hint||(state.grab?'部材をドラッグ。他の部材の端に吸い付きます':state.ruler?'2点をタップ':state.tab===1?'● をつまんで調整 → 右下で実行':state.tab===3?'相手の部材をタップ → 接合':'1本指で回転 ・ 2本指で拡大と移動')
+  hint.classList.toggle('high',state.quick)
   tabButtons.forEach((b,i)=>b.classList.toggle('active',!guide&&i===state.tab))
   let key=[guide,state.lab,state.tab,!!state.advice,...state.items.map(o=>o.y+'-'+o.w)].join('/')
   if(key!==oldKey){oldKey=key;rebuild()}
@@ -173,21 +187,21 @@ function mountTouch(app,canvas,surface){
    state.scope.forEach((v,i)=>g.lineTo(2*i,48-8*v));g.stroke()
   }
  }
- let gesturesUI=gestures(app,()=>mode)
+ let gesturesUI=gestures(app,()=>app.grabbing()?'move':'orbit')
  function point(e){
-  let r=canvas.getBoundingClientRect(),k=canvas.width/r.width
-  return [e.pointerId,(e.clientX-r.left)*k,(e.clientY-r.top)*canvas.height/r.height,k]
+  let r=canvas.getBoundingClientRect()
+  return [e.pointerId,e.clientX-r.left,e.clientY-r.top,1]
  }
  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);gesturesUI.start(...point(e))}
  canvas.onpointermove=e=>gesturesUI.move(...point(e))
- canvas.onpointerup=e=>{gesturesUI.end(e.pointerId);refresh()}
+ canvas.onpointerup=e=>{gesturesUI.end(e.pointerId);if(!document.querySelector('dialog'))refresh()}
  canvas.onpointercancel=canvas.onlostpointercapture=e=>gesturesUI.end(e.pointerId,true)
  canvas.oncontextmenu=e=>e.preventDefault()
  canvas.onwheel=e=>{e.preventDefault();app.wheel(e.deltaY)}
  window.addEventListener('blur',()=>{gesturesUI.clear();release()})
  new ResizeObserver(()=>{
-  let w=stage.clientWidth,h=stage.clientHeight,k=min(devicePixelRatio||1,1.75,1200/max(w,h))
-  if(w&&h){gesturesUI.clear();app.resize(round(w*k),round(h*k))}
+  let w=stage.clientWidth,h=stage.clientHeight,k=min(devicePixelRatio||1,2)
+  if(w&&h){gesturesUI.clear();app.resize(w,h,k)}
  }).observe(stage)
  refresh();setInterval(refresh,125)
 }

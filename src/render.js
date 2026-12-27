@@ -22,7 +22,7 @@ function raster(W,H,pixels=new Uint32Array(W*H)){
   return add(eye,mul(D,(h-eye[1])/D[1]))
  }
  let finish=null
- function material(p){
+ function material(p,mark){
   if(!p){finish=null;return}
   let b=stats(p),c=cos(p.a),s=sin(p.a),scale=strainScale(p)
   let colors=p.T.map((t,i)=>{
@@ -35,7 +35,7 @@ function raster(W,H,pixels=new Uint32Array(W*H)){
     return cold*(1-glow)+[420*glow,215*glow**2,110*glow**4][k]
    })
   })
-  finish={p,b,c,s,scale,colors}
+  finish={p,b,c,s,scale,colors,mark}
  }
  function tri(a,b,c,col,light){
   if(a[1]>b[1]){let t=a;a=b;b=t}
@@ -51,7 +51,8 @@ function raster(W,H,pixels=new Uint32Array(W*H)){
    let x=max(0,Math.ceil(L-.5)),end=min(W,Math.ceil(R-.5))
    let dz=(s-l)/(R-L),z=l+(x+.5-L)*dz
    if(finish&&x<end){
-    let {p,b,c:ca,s:sa,scale,colors}=finish
+    let {p,b,c:ca,s:sa,scale,colors,mark}=finish
+    let ry=f[1]+v[1]*(h-cy)/lens,oy=eye[1]-p.pos[1]-3
     let dx=(x+.5-cx)/lens,dy=(h-cy)/lens
     let rx=f[0]+u[0]*dx+v[0]*dy,rz=f[2]+u[2]*dx+v[2]*dy
     let ox=eye[0]-p.pos[0],oz=eye[2]-p.pos[2],du=u[0]/lens,dv=u[2]/lens
@@ -63,7 +64,13 @@ function raster(W,H,pixels=new Uint32Array(W*H)){
      let grain=(Math.imul(Math.floor(Z*7),1193377)^Math.imul(Math.floor(X*.11),67493))&31
      let band=rx*.88+rz*.46+.62
      let shine=p.mat<6?44/(1+band*band*36)+grain*.43-10:p.mat===6?sin(Z*2+sin(X*.055+Z*.3)*2)*14+grain*.35-6:grain*.2-3
-     pixels[i]=pack((a[0]+(d[0]-a[0])*r)*light+shine,(a[1]+(d[1]-a[1])*r)*light+shine,(a[2]+(d[2]-a[2])*r)*light+shine)
+     let cr=(a[0]+(d[0]-a[0])*r)*light+shine,cg=(a[1]+(d[1]-a[1])*r)*light+shine,cb=(a[2]+(d[2]-a[2])*r)*light+shine
+     let tag=mark?mark([X,(oy+ry/z)/scale+b.lo[1],Z]):0
+     if(tag){
+      let [tr,tg,tb,m]=markColors[tag]
+      cr+=(tr*light-cr)*m;cg+=(tg*light-cg)*m;cb+=(tb*light-cb)*m
+     }
+     pixels[i]=pack(cr,cg,cb)
      zbuf[i]=z;ids[i]=id
     }
     continue
@@ -150,7 +157,7 @@ function raster(W,H,pixels=new Uint32Array(W*H)){
   let direction=add(f,add(mul(u,(Math.floor(x)+.5-cx)/lens),mul(v,(Math.floor(y)+.5-cy)/lens)))
   return add(eye,mul(direction,1/inv))
  }
- return {material,W,H,pixels,ids,look,project,ray,pick,face,solid,block,rod,line,save,load,select:i=>id=i}
+ return {material,eye:()=>eye,W,H,pixels,ids,look,project,ray,pick,face,solid,block,rod,line,save,load,select:i=>id=i}
 }
 let workshopFaces
 function simpleRoom(g){
@@ -246,7 +253,7 @@ function room(g,detail=true){
  for(let i=0;i<4;i++)R([345+i*28,16,-225],[345+i*28,16,56],13,0xd9a85b)
  for(let x of [-300,-255,-210]){R([x,2,158],[x,15,158],15,metal,6);R([x,15,158],[x,16,158],7,ink,10)}
 }
-function drawParts(g,w,rolling=false,pass='all'){
+function drawParts(g,w,rolling=false,pass='all',mark=null){
  const {block:B,rod:R,line:L}=g,car=w.car,pads=new Map()
  let G=rolling?assembly(w).group:null
  const carPos=q=>add(rot(q,car.a+PI/2),[car.x*1000,-850+w.radius*2,car.z*1000])
@@ -268,7 +275,7 @@ function drawParts(g,w,rolling=false,pass='all'){
    })
   }
   g.select(i+1)
-  g.material(p)
+  g.material(p,mark?.id===i?mark.fn:null)
   g.solid(exterior.get(p.cells)||p.cells,materials[p.mat].color,transform)
   g.material(null)
   }
