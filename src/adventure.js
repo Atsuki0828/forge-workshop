@@ -561,11 +561,11 @@ function adventure(canvas,host){
   }else if(p.type==='look'){
    let q=[...touches.values()].find(v=>v!==p&&v.type==='look')
    if(q)zoom=clip(zoom*hypot(p.x-q.x,p.y-q.y)/max(1,hypot(x-q.x,y-q.y)),.6,2)
-   else{orbit-=(x-p.x)*.008;pitch=clip(pitch+(y-p.y)*.005,.06,1.1)}
+   else{orbit-=(x-p.x)*.008;pitch=clip(pitch-(y-p.y)*.005,.06,1.1)}
    quiet=time+2.5
   }else if(p.type==='turn'){
    if(hypot(x-p.x0,y-p.y0)>8)p.moved=true
-   if(p.moved){buildYaw-=(x-p.x)*.01;buildPitch=clip(buildPitch+(y-p.y)*.006,.3,1.45)}
+   if(p.moved){buildYaw-=(x-p.x)*.01;buildPitch=clip(buildPitch-(y-p.y)*.006,.3,1.45)}
   }
   p.x=x;p.y=y
  }
