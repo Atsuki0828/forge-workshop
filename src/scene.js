@@ -392,11 +392,11 @@ function sceneView(canvas,options={}){
   moteAt=.055
   let m=sim.me.p,c=sim.land.climate(m[0],m[2]),day=sim.daylight(),a=Math.random()*6.28,d=2+Math.random()*13,x=m[0]+cos(a)*d,z=m[2]+sin(a)*d,y=sim.land.height(x,z)
   if(m[1]>y+45)return
-  if(Math.random()<c[2])for(let i=0;i<3;i++)fx.mote(local([x+Math.random()*6-3,m[1]+3+Math.random()*4,z+Math.random()*6-3]),0xffffff,.045,[.5,-1.25,.2],4.2,.9)
-  else if(Math.random()<c[4]*.7)fx.mote(local([x,y+.1,z]),0xff8a3a,.05,[.15,.9,.1],2.6,1)
-  else if(day<.35&&Math.random()<(c[0]+c[3])*.16)fx.mote(local([x,max(0,y)+.5+Math.random()*1.4,z]),0xd8ff7a,.075,[Math.random()*.4-.2,.12,Math.random()*.4-.2],3.4,1)
-  else if(Math.random()<c[1]*.3)fx.mote(local([x,y+.2,z]),0xf0cf94,.06,[2.4,.12,.7],2.2,.5)
-  else if(day>.5&&Math.random()<c[3]*.1)fx.mote(local([x,y+3+Math.random()*2,z]),0x9ccf5a,.08,[.35,-.6,.2],5,.9)
+  if(Math.random()<c[2])for(let i=0;i<5;i++)fx.mote(local([x+Math.random()*6-3,m[1]+3+Math.random()*4,z+Math.random()*6-3]),0xffffff,.13,[.5,-1.25,.2],4.2,.9)
+  else if(Math.random()<c[4]*.7)fx.mote(local([x,y+.1,z]),0xff8a3a,.16,[.15,.9,.1],2.6,1)
+  else if(day<.35&&Math.random()<(c[0]+c[3])*.4)fx.mote(local([x,max(0,y)+.5+Math.random()*1.4,z]),0xd8ff7a,.2,[Math.random()*.4-.2,.12,Math.random()*.4-.2],3.4,1)
+  else if(Math.random()<c[1]*.3)fx.mote(local([x,y+.2,z]),0xf0cf94,.14,[2.4,.12,.7],2.2,.5)
+  else if(day>.5&&Math.random()<c[3]*.1)fx.mote(local([x,y+3+Math.random()*2,z]),0x9ccf5a,.16,[.35,-.6,.2],5,.9)
  }
  function followLook(dt){
   let l=[sim.me.yaw,sim.me.pitch];if(lastLook&&dt){let k=min(1,dt*9);sway=[sway[0]*(1-k)-clip((l[0]-lastLook[0])/dt,-6,6)*.0016,sway[1]*(1-k)-clip((l[1]-lastLook[1])/dt,-6,6)*.0014]}
