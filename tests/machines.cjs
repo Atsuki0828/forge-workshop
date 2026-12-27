@@ -1,7 +1,7 @@
 // Fire, metal, vehicles, flight, circuits and creatures, all with the real physics engine.
 const fs=require('node:fs'),assert=require('node:assert/strict'),read=f=>fs.readFileSync(f,'utf8')
 new Function(read('vendor/rapier.min.js')).call(globalThis)
-const A=new Function(['core','wild','matter','terra','nature','machines','sandbox'].map(n=>read('src/'+n+'.js')).join('\n')+';return {sandbox,makeBody,makeDevice,movePiece,block,prism,qAxis,qId,qMul,qRot,add,sub,mul,norm,X,Y,Z,O,PI,spanOf,packBody,unpackBody,lumpFaces,moveFaces,BEARING,ENGINE,MOTOR,BATTERY,SOLAR,SWITCH,GATE,LAMP,SEAT,ROCKET,CORE,FRUIT,HAY,BLUE,RED,GREEN,YELLOW,toolStats}')()
+const A=new Function(['core','wild','matter','terra','nature','machines','sandbox'].map(n=>read('src/'+n+'.js')).join('\n')+';return {sandbox,makeBody,makeDevice,movePiece,block,prism,qAxis,qId,qMul,qRot,add,sub,mul,norm,X,Y,Z,O,PI,spanOf,packBody,unpackBody,lumpFaces,moveFaces,BEARING,ENGINE,MOTOR,BATTERY,SOLAR,SWITCH,GATE,LAMP,SEAT,ROCKET,CORE,FRUIT,HAY,BLUE,RED,GREEN,YELLOW,ACID,matterList,toolStats}')()
 const {makeBody,makeDevice,movePiece,block,prism,qAxis,qId,qRot,add,sub,mul,norm,X,Y,Z,O,PI}=A
 // kit([ [piece, position, rotation, parentIndex, contact point] ... ])
 const kit=(list,at)=>{let P=[],L=[];list.forEach(([q,p,r,parent,c],i)=>{P.push(movePiece({...q},r||qId,p));if(parent!==undefined)L.push({a:parent,b:i,p:c})});return makeBody(P,L,at,qId)}
@@ -61,6 +61,36 @@ const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
   for(let sx of [-1,1])for(let sz of [-1,1]){let e=sz>0,k=L.length;L.push([dev(e?A.ENGINE:A.BEARING,e?{T:620}:{}),[sx*(e?.6:.49),-.1,sz*.7],qAxis(Z,sx*PI/2),0,[sx*.45,-.03,sz*.7]]);L.push([wheel(.34),[sx*(e?.84:.61),-.1,sz*.7],qAxis(Z,PI/2),k,[sx*(e?.75:.525),-.1,sz*.7]])}
   let b=s.place(kit(L,flat(s,x,z,.7)));s.run(1);board(s,b);let p=b.p[2];s.run(5,{up:1});console.log('  heat engine car',(p-b.p[2]).toFixed(1),'m, engine',s.gear.gauge(s.me.ride.b).heat|0,'℃');assert.ok(p-b.p[2]>8)
  }
+ if(pick('hull')){
+  let workshop=make({creative:true},true),sheet=workshop.spawn(4,'sheet')
+  assert.ok(sheet.mass<100&&sheet.mass>90,'liftable iron sheet')
+  function trial(kind){
+   let s=make({},true),x=-1600,z=-1420
+   assert.ok(s.land.height(x,z)<-6)
+   s.warp([x,.2,z+8])
+   let t=.035,L=[[solid(4,block(3,t,4)),[0,t/2,0]]]
+   function plate(w,h,d,x,y,z){L.push([solid(4,block(w,h,d)),[x,y,z],qId,0,[x,t,z]])}
+   for(let a of [-1,1]){
+    plate(t,1-t,4,a*(1.5-t/2),(1+t)/2,0)
+    if(kind!=='breach'||a<0)plate(3-2*t,1-t,t,0,(1+t)/2,a*(2-t/2))
+   }
+   if(kind==='cargo')plate(1,.2,1,0,t+.1,0)
+   if(kind==='overload')plate(2,.5,1,0,t+.25,0)
+   if(kind==='sealed')plate(3,t,4,0,1+t/2,0)
+   let y=kind==='sealed'||kind==='swamped'?-1.3:-.42
+   let hull=kit(L,[x,y,z]),offset=hull.p[1]-y,draft=hull.mass/12000
+   if(kind==='roll')hull.q=qAxis(Z,.09)
+   let b=s.place(hull)
+   s.run(7)
+   let depth=offset-b.p[1]
+   console.log('  hull',kind,'draft',depth.toFixed(3),'m, equilibrium target',draft.toFixed(3))
+   if(kind==='breach'||kind==='swamped'||kind==='overload')assert.ok(depth>1.3,'floods '+kind)
+   else {assert.ok(Math.abs(depth-draft)<.03,'draft '+kind);assert.ok(qRot(b.q,Y)[1]>.98)}
+   return depth
+  }
+  let empty=trial('empty');assert.ok(trial('cargo')>empty+.1)
+  trial('breach');trial('swamped');trial('overload');trial('sealed');trial('roll')
+ }
  if(pick('boat')){
   let s=make();s.warp([26,.2,-30+9]);let b=s.place(kit([[solid(0,block(1.4,.3,2.4)),O],[dev(A.SEAT),[0,.36,.4],qId,0,[0,.15,.4]]],[26,.6,-30]));s.run(6);assert.ok(Math.abs(b.p[1])<.5&&qRot(b.q,Y)[1]>.9,'floats upright '+b.p[1]);let i=s.place(makeBody([solid(4,block(.3,.3,.3))],[],[25,.6,-30],qId));s.run(3);assert.ok(i.p[1]<-.2,'iron sinks '+i.p[1]+' '+s.land.height(i.p[0],i.p[2]));console.log('  boat floats at',b.p[1].toFixed(2))
  }
@@ -109,14 +139,23 @@ const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
   s.physics;let st=s.place(makeBody([rock(1,.11)],[],add(d.p,[0,0,1.2]),qId),[0,0,-14]);s.run(1.2);let left=[...s.bodies.values()].some(b=>b.mob==='drone');console.log('  drone after a thrown stone:',left?'still flying':'down');assert.ok(!left)
   assert.ok([...s.bodies.values()].some(b=>b.pieces.some(q=>q.m===A.BEARING)),'bearings are left');let r=s.life.spawnRobot(x+1,z-8);s.me.hp=100;s.run(8);assert.ok(s.me.hp<100,'robot reaches the player')
  }
+ if(pick('items')){
+  assert.equal(A.matterList[8].name,'火薬');assert.equal(A.matterList[A.ACID].name,'混酸')
+  const strength=m=>{
+   let s=make({},true),b=s.place(kit([[solid(8,block(.06,.06,.06)),O],[solid(m,block(.06,.06,.06)),[.06,0,0],qId,0,[.03,0,0]]],flat(s,0,-2)))
+   assert.equal(A.unpackBody(A.packBody(b)).pieces[1].m,m)
+   s.life.light(b,0);return s.saw('explode')[0][1].k
+  }
+  assert.equal(strength(A.YELLOW),strength(1));assert.ok(strength(A.ACID)>strength(A.YELLOW))
+ }
  if(pick('blast')){
   let s=make({},true),[x,z]=plain(s),w=s.place(kit([[solid(0,block(.2,1,.2)),O],[solid(0,block(.2,1,.2)),[0,1,0],qId,0,[0,.5,0]]],flat(s,x+.8,z,.6)));s.run(.5);let n=s.bodies.size;s.me.hp=100;s.explode(flat(s,x,z,.3),1.5);s.run(1);assert.ok(s.bodies.size>n,'blast breaks things');assert.ok(s.me.hp<100||true)
-  // boom stone lights from heat
-  let q=s.place(makeBody([{...rock(8,.13),T:400}],[],flat(s,x+6,z,.3),qId));q.hot=true;s.run(1);assert.ok(s.saw('explode').length>1,'boom stone explodes when hot')
+  // powder lights from heat
+  let q=s.place(makeBody([{...rock(8,.13),T:400}],[],flat(s,x+6,z,.3),qId));q.hot=true;s.run(1);assert.ok(s.saw('explode').length>1,'powder explodes when hot')
  }
  if(pick('places')){
-  let s=make();for(let kind of ['wreck','ruin','factory','sky','space']){let m=s.land.landmarks(0,0).find(m=>m.kind===kind);assert.ok(m,kind);s.warp([m.x,(kind==='sky'||kind==='space'?m.h:m.ground)+3,m.z+5]);s.run(2);let dv=[...s.chunks.values()].flatMap(c=>c.wild).filter(b=>b.pieces[0].m>=18).length;assert.ok(dv>0,'loot at '+kind);assert.ok(s.me.p[1]>m.h-4,'stands on '+kind+' '+s.me.p[1]+' '+m.h)}
-  s.rules.creative=true;for(let m=0;m<31;m++){s.spawn(m,'plate');assert.ok(s.hand.b,'spawn '+m);s.hand.b&&s.put();s.run(.02)}
+  let s=make();for(let kind of ['wreck','ruin','factory','sky','space']){let m=s.land.landmarks(0,0).find(m=>m.kind===kind);assert.ok(m,kind);s.warp([m.x,(kind==='sky'||kind==='space'?m.h:m.ground)+3,m.z+5]);s.run(2);if(kind==='ruin'||kind==='factory')assert.ok([...s.chunks.values()].some(c=>c.wild.some(b=>b.pieces[0].m===A.ACID&&Number.isFinite(b.p[1]))),'acid loot');let dv=[...s.chunks.values()].flatMap(c=>c.wild).filter(b=>b.pieces[0].m>=18).length;assert.ok(dv>0,'loot at '+kind);assert.ok(s.me.p[1]>m.h-4,'stands on '+kind+' '+s.me.p[1]+' '+m.h)}
+  s.rules.creative=true;for(let m=0;m<A.matterList.length;m++){s.spawn(m,'plate');assert.ok(s.hand.b,'spawn '+m);s.hand.b&&s.put();s.run(.02)}
  }
  if(pick('farm')){
   let s=make();s.warp([0,s.land.height(0,0)+.1,0]);let y=s.land.height(3,-3);s.place(makeBody([{...solid(A.FRUIT,A.moveFaces(A.lumpFaces(2,12,.8),v=>mul(v,.07))),r:1,root:O}],[],[3,y+.03,-3],qId));s.run(125);assert.ok(s.saw('grow').length&&[...s.bodies.values()].some(b=>b.fixed&&b.pieces.length>4),'a planted fruit grows into a tree')

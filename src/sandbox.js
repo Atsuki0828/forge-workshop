@@ -264,6 +264,15 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   let half=max(...face.map(p=>abs(dot(sub(p,c),e2)))),long=max(...face.map(p=>abs(dot(sub(p,c),e1)))),a=dot(d,e1),b=dot(d,e2)
   if(abs(b)<max(half*.5,.03))b=0
   if(abs(a)<max(long*.14,.03))a=0
+  // Align a thin wall to the rim of a larger face, using its rotated thickness.
+  if(hand.b.pieces.length===1){
+   let align=(x,limit,axis)=>{
+    if(limit<.1||abs(x)<limit-.09)return x
+    let [lo,hi]=spanOf(hand.b.pieces[0].f,qRot(qInv(mode.turn),axis))
+    return hi-lo<.05?Math.sign(x)*(limit-(hi-lo)/2):x
+   }
+   a=align(a,long,e1);b=align(b,half,e2)
+  }
   return add(h.at.p,qRot(h.at.q,add(c,add(mul(e1,a),mul(e2,b)))))
  }
  function join(){
@@ -342,8 +351,8 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
    if(q.m!==4)return say('樹脂は鉄に塗ると、錆を防げます')
    let b=h.b.wild?wake(h.b):h.b;b.pieces[h.i].co=1;b.rev=(b.rev||0)+1;release();on('coat',{p:h.p});return say('樹脂を塗りました。もう錆びません')
   }
-  if(edge.m===8&&q.m===ROCKET){let k=hand.b.mass*22;q.e=min(devFull[ROCKET]*3,(q.e||0)+k);release();on('coat',{p:h.p});return say('轟石を補給しました（燃料 '+round(q.e)+' 秒分）')}
-  if((edge.m===8||q.m===8)&&tool.E>40&&hard(edge.m===8?q.m:edge.m)){let own=edge.m===8;if(own){let m=hand.b.mass;release();return explode(h.p,m)}}
+  if(edge.m===8&&q.m===ROCKET){let k=hand.b.mass*22;q.e=min(devFull[ROCKET]*3,(q.e||0)+k);release();on('coat',{p:h.p});return say('火薬を補給しました（燃料 '+round(q.e)+' 秒分）')}
+  if((edge.m===8||q.m===8)&&tool.E>40&&hard(edge.m===8?q.m:edge.m)){return edge.m===8?life.light(hand.b,tool.piece):life.light(h.b.wild?wake(h.b):h.b,h.i)}
   if(q.m===4&&hot>650){
    // Forging: glowing iron is flattened along the blow instead of being cut.
    let b=wake(h.b);read(b);q=b.pieces[h.i];let l=mul(qRot(qInv(poseOf(b,h.i).q),h.n),-1),a=[X,Y,Z].map(v=>qRot(q.o||qId,v)).reduce((m,v)=>abs(dot(v,l))>abs(dot(m,l))?v:m),u=perp(a),e=spanOf(q.f,a),k=clip(1-tool.power*bite(tool,2)/520,.72,.97)
@@ -431,7 +440,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  // ---- blueprints: rebuilt from loose material lying near by
  function spawn(m,kind='block'){
   if(hand.b)return say('先に、手に持っている物を置いてください')
-  let f={block:()=>block(.32,.32,.32),plate:()=>block(1.6,.08,.7),beam:()=>block(.14,1.8,.14),wheel:()=>prism(16,.36,.36,.16),wing:()=>block(3,.05,.8),big:()=>block(.9,.9,.9)}[kind]
+  let f={block:()=>block(.32,.32,.32),sheet:()=>block(1,.012,1),plate:()=>block(1.6,.08,.7),beam:()=>block(.14,1.8,.14),wheel:()=>prism(16,.36,.36,.16),wing:()=>block(3,.05,.8),big:()=>block(.9,.9,.9)}[kind]
   let q=isDev(m)?makeDevice(m):{m,f:f()};hold(makeBody([q],[],[0,0,0],qId),O);on('built');return hand.b
  }
  function register(name){

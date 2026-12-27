@@ -11,7 +11,7 @@ const matterList=[
  {name:'粘土',rho:1700,hard:.12,tough:500,brittle:0,skin:[5,0xe0b096],core:[5,0xf2c6ac],burn:0,heat:.2},
  {name:'珪砂岩',rho:1900,hard:.45,tough:1300,brittle:.15,skin:[6,0xf4e2bc],core:[1,0xfff4d8],burn:0,heat:.25},
  {name:'葉',rho:6,hard:.05,tough:2,brittle:0,skin:[7,0xffffff],core:[7,0xffffff],burn:1,heat:.05},
- {name:'轟石',rho:2100,hard:.5,tough:1500,brittle:.35,skin:[8,0xffffff],core:[8,0xffffff],burn:.9,heat:.2},
+ {name:'火薬',rho:2100,hard:.5,tough:1500,brittle:.35,skin:[8,0xffffff],core:[8,0xffffff],burn:.9,heat:.2},
  {name:'枯れ草',rho:26,hard:.03,tough:20,brittle:0,skin:[14,0xffe0a0],core:[14,0xffe0a0],burn:1,heat:.15},
  {name:'レンガ',rho:1900,hard:.6,tough:2600,brittle:.1,skin:[10,0xffa088],core:[5,0xff9a7a],burn:0,heat:.2},
  {name:'ガラス',rho:2400,hard:.7,tough:500,brittle:.4,skin:[15,0xbfeef0],core:[15,0xd8fbfb],burn:0,heat:.3},
@@ -21,9 +21,11 @@ const matterList=[
  {name:'赤スライム',rho:120,hard:.04,tough:900,brittle:0,skin:[13,0xff5a4a],core:[13,0xff9a8a],burn:0,heat:.4},
  {name:'緑スライム',rho:120,hard:.04,tough:900,brittle:0,skin:[13,0x5fd05a],core:[13,0xa0f090],burn:0,heat:.4},
  {name:'黄スライム',rho:120,hard:.04,tough:900,brittle:0,skin:[13,0xffd23c],core:[13,0xffe88a],burn:0,heat:.4},
- ...[['ベアリング',3200],['熱エンジン',1100],['モーター',1500],['バッテリー',1700],['太陽電池',700],['スイッチ',1200],['トランジスタ',1200],['ランプ',700],['操縦席',160],['ロケットエンジン',330],['浮遊核',420],['ビーム砲',900],['ロボット核',420]].map(([name,rho])=>({name,rho,hard:.8,tough:0,brittle:0,skin:[15,0xffffff],core:[15,0xffffff],burn:0,heat:.8,dev:true}))
+ ...[['ベアリング',3200],['熱エンジン',1100],['モーター',1500],['バッテリー',1700],['太陽電池',700],['スイッチ',1200],['トランジスタ',1200],['ランプ',700],['操縦席',160],['ロケットエンジン',330],['浮遊核',420],['ビーム砲',900],['ロボット核',420]].map(([name,rho])=>({name,rho,hard:.8,tough:0,brittle:0,skin:[15,0xffffff],core:[15,0xffffff],burn:0,heat:.8,dev:true})),
+ // Sealed game item. Append to preserve all existing save indices.
+ {name:'混酸',rho:1200,hard:.04,tough:900,brittle:0,skin:[13,0xc8ff48],core:[13,0xfaff90],burn:0,heat:.4}
 ]
-const HAY=9,BRICK=10,GLASS=11,RESIN=12,FRUIT=13,BLUE=14,RED=15,GREEN=16,YELLOW=17,BEARING=18,ENGINE=19,MOTOR=20,BATTERY=21,SOLAR=22,SWITCH=23,GATE=24,LAMP=25,SEAT=26,ROCKET=27,CORE=28,GUN=29,ROBOT=30
+const HAY=9,BRICK=10,GLASS=11,RESIN=12,FRUIT=13,BLUE=14,RED=15,GREEN=16,YELLOW=17,BEARING=18,ENGINE=19,MOTOR=20,BATTERY=21,SOLAR=22,SWITCH=23,GATE=24,LAMP=25,SEAT=26,ROCKET=27,CORE=28,GUN=29,ROBOT=30,ACID=31
 const isSlime=m=>m>=BLUE&&m<=YELLOW,isDev=m=>!!matterList[m].dev,hasHinge=m=>m===BEARING||m===ENGINE||m===MOTOR,conducts=m=>m===4||isDev(m)
 const slimeAlive=q=>isSlime(q.m)&&q.mass>8
 const ignition={0:300,7:230,8:250,9:180,12:260}

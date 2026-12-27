@@ -102,17 +102,90 @@ function machines(S){
   }
   list.sort((x,y)=>y[2]-x[2]);return k.skin=list.slice(0,60)
  }
+ // Build once per rigid island. Keep wall coordinates in the grid so thin
+ // sheet metal can close a chamber without being rounded to a full voxel.
+ function hullGrid(b,k){
+  let parts=k.list.map(i=>b.pieces[i]).filter(p=>p.m!==LEAF)
+  if(parts.length<4)return null
+  let bounds=parts.map(p=>[X,Y,Z].map(a=>spanOf(p.f,a)))
+  let axes=[0,1,2].map(a=>{
+   let edges=bounds.flatMap(e=>e[a]).sort((x,y)=>x-y),lo=edges[0],hi=edges.at(-1)
+   let cuts=[]
+   for(let x of edges)if(!cuts.length||x-cuts.at(-1)>.0011)cuts.push(x)
+   if(cuts.length>25)cuts=Array.from({length:25},(_,i)=>lo+(hi-lo)*i/24)
+   for(let i=1;i<10;i++){
+    let x=lo+(hi-lo)*i/10
+    if(cuts.every(y=>abs(y-x)>(hi-lo)*.025))cuts.push(x)
+   }
+   return cuts.sort((x,y)=>x-y).slice(1).map((v,i)=>[(v+cuts[i])/2,v-cuts[i]])
+  })
+  let [nx,ny,nz]=axes.map(v=>v.length),N=nx*ny*nz
+  if(!N)return null
+  let solid=new Uint8Array(N),stride=[1,nx,nx*ny]
+  parts.forEach((p,i)=>{
+   let planes=p.f.map(({p})=>{let n=faceOut(p);return [n,dot(n,p[0])+.0006]})
+   let [xs,ys,zs]=axes.map((v,a)=>v.map(([x],j)=>j).filter(j=>v[j][0]>=bounds[i][a][0]-.0006&&v[j][0]<=bounds[i][a][1]+.0006))
+   for(let z of zs)for(let y of ys)for(let x of xs){
+    let c=[axes[0][x][0],axes[1][y][0],axes[2][z][0]]
+    if(planes.every(([n,d])=>dot(n,c)<=d))solid[x+nx*(y+ny*z)]=1
+   }
+  })
+  let cells=[],edge=[]
+  for(let z=0;z<nz;z++)for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){
+   let i=x+nx*(y+ny*z)
+   if(solid[i])continue
+   let idx=[x,y,z],p=idx.map((j,a)=>axes[a][j][0]),d=idx.map((j,a)=>axes[a][j][1])
+   cells.push({i,p,d,v:d[0]*d[1]*d[2]})
+   edge[i]=[]
+   for(let a=0;a<3;a++)for(let sign of [-1,1]){
+    let j=idx[a]+sign,to=j<0||j>=axes[a].length?-1:i+sign*stride[a]
+    if(to>=0&&solid[to])continue
+    let face=p.slice();face[a]+=sign*d[a]/2
+    edge[i].push({to,face})
+   }
+  }
+  return {cells,edge,wet:new Uint8Array(N),queue:new Int32Array(N)}
+ }
+ // Flood only through openings below the waterline, including the rim of an
+ // open boat. The remaining submerged air displaces water at its own centroid.
+ function trapped(grid,up,y){
+  let {cells,edge,wet,queue}=grid,end=0
+  wet.fill(0)
+  for(let {i} of cells)for(let e of edge[i])if(e.to<0&&dot(up,e.face)+y<0){
+   wet[i]=1;queue[end++]=i;break
+  }
+  for(let j=0;j<end;j++)for(let {to,face} of edge[queue[j]]){
+   if(to>=0&&!wet[to]&&dot(up,face)+y<0){wet[to]=1;queue[end++]=to}
+  }
+  let sum=0,moment=[0,0,0],a=up.map(abs)
+  for(let {i,p,d,v} of cells)if(!wet[i]){
+   let height=dot(up,p)+y,extent=dot(a,d),vol=v*clip(.5-height/extent,0,1)
+   if(!vol)continue
+   sum+=vol
+   for(let j=0;j<3;j++)moment[j]+=p[j]*vol
+  }
+  return sum?{V:sum,c:mul(moment,1/sum)}:null
+ }
  function fluids(b,k,dt){
   let t=k.rb.translation(),l=arr(k.rb.linvel()),w=arr(k.rb.angvel()),speed=norm(l),spin=norm(w)
   let low=t.y<4&&land.height(k.p[0],k.p[2])<1.5,windy=speed>2.5||spin>6
   if(!low&&!windy&&t.y<1900)return
-  let r=k.rb.rotation(),q=[r.x,r.y,r.z,r.w],o=[t.x,t.y,t.z],base=S.origin(),wetV=0
+  let r=k.rb.rotation(),q=[r.x,r.y,r.z,r.w],o=[t.x,t.y,t.z],base=S.origin(),wetV=0,initialY=l[1]
+  let up=qRot(qInv(q),Y)
+  if(low&&k.list.length>=4&&land.height(k.p[0],k.p[2])<0){
+   if(k.hull===undefined)k.hull=hullGrid(b,k)
+   let air=k.hull&&trapped(k.hull,up,t.y)
+   if(air){
+    wetV+=air.V
+    k.rb.applyImpulseAtPoint({x:0,y:1000*S.gravity(0)*air.V*dt,z:0},vec(add(o,qRot(q,air.c))),false)
+   }
+  }
   if(low)for(let i of k.list){
-   let x=b.pieces[i],c=qRot(q,x.c),size=max(.05,min(x.V**(1/3),1)),y=c[1]+t.y,deep=clip(.5-y/size,0,1)
+   let x=b.pieces[i],c=qRot(q,x.c),range=spanOf(x.f,up),size=max(.001,range[1]-range[0]),y=c[1]+t.y,deep=clip(.5-y/size,0,1)
    if(!deep||land.height(c[0]+t.x+base[0],c[2]+t.z+base[2])>0)continue
    wetV+=deep*x.V;k.rb.applyImpulseAtPoint({x:0,y:1000*S.gravity(0)*x.V*deep*dt*(x.m===LEAF?.02:1),z:0},{x:c[0]+t.x,y,z:c[2]+t.z},false)
   }
-  if(wetV){let part=clip(wetV*1000/k.m,0,1);l=arr(k.rb.linvel());w=arr(k.rb.angvel());let e=exp(-dt*.55*part),f=exp(-dt*2.2*part);k.rb.setLinvel({x:l[0]*e,y:l[1]*exp(-dt*3*part),z:l[2]*e},false);k.rb.setAngvel({x:w[0]*f,y:w[1]*f,z:w[2]*f},false)}
+  if(wetV){let part=clip(wetV*1000/k.m,0,1);l=arr(k.rb.linvel());w=arr(k.rb.angvel());let e=exp(-dt*.55*part),f=exp(-dt*2.2*part);k.rb.setLinvel({x:l[0]*e,y:l[1]+initialY*(exp(-dt*3*part)-1),z:l[2]*e},false);k.rb.setAngvel({x:w[0]*f,y:w[1]*f,z:w[2]*f},false)}
   // The thin edge of space ends here: craft slow down instead of leaving for good.
   if(t.y>1900){let e=exp(-dt*(t.y-1900)/900);k.rb.setLinvel(vec(mul(arr(k.rb.linvel()),e)),true)}
   if(!windy)return

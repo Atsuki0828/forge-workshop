@@ -8089,7 +8089,7 @@ const matterList=[
  {name:'粘土',rho:1700,hard:.12,tough:500,brittle:0,skin:[5,0xe0b096],core:[5,0xf2c6ac],burn:0,heat:.2},
  {name:'珪砂岩',rho:1900,hard:.45,tough:1300,brittle:.15,skin:[6,0xf4e2bc],core:[1,0xfff4d8],burn:0,heat:.25},
  {name:'葉',rho:6,hard:.05,tough:2,brittle:0,skin:[7,0xffffff],core:[7,0xffffff],burn:1,heat:.05},
- {name:'轟石',rho:2100,hard:.5,tough:1500,brittle:.35,skin:[8,0xffffff],core:[8,0xffffff],burn:.9,heat:.2},
+ {name:'火薬',rho:2100,hard:.5,tough:1500,brittle:.35,skin:[8,0xffffff],core:[8,0xffffff],burn:.9,heat:.2},
  {name:'枯れ草',rho:26,hard:.03,tough:20,brittle:0,skin:[14,0xffe0a0],core:[14,0xffe0a0],burn:1,heat:.15},
  {name:'レンガ',rho:1900,hard:.6,tough:2600,brittle:.1,skin:[10,0xffa088],core:[5,0xff9a7a],burn:0,heat:.2},
  {name:'ガラス',rho:2400,hard:.7,tough:500,brittle:.4,skin:[15,0xbfeef0],core:[15,0xd8fbfb],burn:0,heat:.3},
@@ -8099,9 +8099,11 @@ const matterList=[
  {name:'赤スライム',rho:120,hard:.04,tough:900,brittle:0,skin:[13,0xff5a4a],core:[13,0xff9a8a],burn:0,heat:.4},
  {name:'緑スライム',rho:120,hard:.04,tough:900,brittle:0,skin:[13,0x5fd05a],core:[13,0xa0f090],burn:0,heat:.4},
  {name:'黄スライム',rho:120,hard:.04,tough:900,brittle:0,skin:[13,0xffd23c],core:[13,0xffe88a],burn:0,heat:.4},
- ...[['ベアリング',3200],['熱エンジン',1100],['モーター',1500],['バッテリー',1700],['太陽電池',700],['スイッチ',1200],['トランジスタ',1200],['ランプ',700],['操縦席',160],['ロケットエンジン',330],['浮遊核',420],['ビーム砲',900],['ロボット核',420]].map(([name,rho])=>({name,rho,hard:.8,tough:0,brittle:0,skin:[15,0xffffff],core:[15,0xffffff],burn:0,heat:.8,dev:true}))
+ ...[['ベアリング',3200],['熱エンジン',1100],['モーター',1500],['バッテリー',1700],['太陽電池',700],['スイッチ',1200],['トランジスタ',1200],['ランプ',700],['操縦席',160],['ロケットエンジン',330],['浮遊核',420],['ビーム砲',900],['ロボット核',420]].map(([name,rho])=>({name,rho,hard:.8,tough:0,brittle:0,skin:[15,0xffffff],core:[15,0xffffff],burn:0,heat:.8,dev:true})),
+ // Sealed game item. Append to preserve all existing save indices.
+ {name:'混酸',rho:1200,hard:.04,tough:900,brittle:0,skin:[13,0xc8ff48],core:[13,0xfaff90],burn:0,heat:.4}
 ]
-const HAY=9,BRICK=10,GLASS=11,RESIN=12,FRUIT=13,BLUE=14,RED=15,GREEN=16,YELLOW=17,BEARING=18,ENGINE=19,MOTOR=20,BATTERY=21,SOLAR=22,SWITCH=23,GATE=24,LAMP=25,SEAT=26,ROCKET=27,CORE=28,GUN=29,ROBOT=30
+const HAY=9,BRICK=10,GLASS=11,RESIN=12,FRUIT=13,BLUE=14,RED=15,GREEN=16,YELLOW=17,BEARING=18,ENGINE=19,MOTOR=20,BATTERY=21,SOLAR=22,SWITCH=23,GATE=24,LAMP=25,SEAT=26,ROCKET=27,CORE=28,GUN=29,ROBOT=30,ACID=31
 const isSlime=m=>m>=BLUE&&m<=YELLOW,isDev=m=>!!matterList[m].dev,hasHinge=m=>m===BEARING||m===ENGINE||m===MOTOR,conducts=m=>m===4||isDev(m)
 const slimeAlive=q=>isSlime(q.m)&&q.mass>8
 const ignition={0:300,7:230,8:250,9:180,12:260}
@@ -8462,6 +8464,7 @@ function terra(seed=1){
   let loot=(d,x,z,y)=>out.push({id:230+n++,kind:'dev',m:d,x:m.x+x,z:m.z+z,h:y??max(height(m.x+x,m.z+z),.4),seed:n*7+m.seed,b:0})
   if(m.kind==='wreck'){loot(SEAT,0,-1);loot(ENGINE,1.6,.4);loot(BEARING,-1.2,.8);loot(BEARING,-1.6,.2);if(r(9)<.5)loot(MOTOR,.4,1.8)}
   if(m.kind==='ruin'){for(let [d,p] of [[SOLAR,.9],[BATTERY,1],[MOTOR,1],[MOTOR,.6],[SWITCH,.8],[LAMP,.9],[SEAT,.7],[GATE,.6],[ENGINE,.5]])if(r(20+n)<p)loot(d,(n%3-1)*1.5,(floor(n/3)-1)*1.5)}
+  if(m.kind==='factory'||m.kind==='ruin')out.push({id:250,kind:'acid',x:m.x+2.4,z:m.z+2.4,h:max(height(m.x+2.4,m.z+2.4),m.h+.16),seed:m.seed,b:0})
   if(m.kind==='factory'){loot(BEARING,1.2,3.6);loot(BEARING,-1.2,3.6);loot(CORE,0,4.2)}
   if(m.kind==='sky')for(let [d,x,z] of [[ROCKET,-1.5,0],[ROCKET,1.5,0],[SOLAR,0,2],[BATTERY,0,-2],[SEAT,2,2]])loot(d,x,z,m.h+1)
   if(m.kind==='space')for(let [d,x,z] of [[ROCKET,-2,0],[ROCKET,2,0],[CORE,0,-2],[CORE,0,2],[SOLAR,-2,2],[LAMP,2,2]])loot(d,x,z,m.h+1)
@@ -8501,6 +8504,7 @@ function terra(seed=1){
   if(o.kind==='pyrite')return rock(3,.15+r(6)*.12,.85,.3)
   if(o.kind==='clay')return rock(5,.24+r(6)*.18,.5,.3)
   if(o.kind==='sandstone')return rock(6,.3+r(6)*.35,.8,.35)
+  if(o.kind==='acid')return makeBody([{m:ACID,f:prism(8,.09,.09,.22)}],[],[o.x,y+.12,o.z],qId)
   if(o.kind==='boom')return rock(8,.13+r(6)*.12,1.25,.3)
   if(o.kind==='dev'){let q=makeDevice(o.m),e=spanOf(q.f,Y);return makeBody([q],[],[o.x,o.h-e[0]+.25,o.z],qAxis(Y,r(1)*6))}
   if(siteNames[o.kind])return structure(o)
@@ -8560,7 +8564,7 @@ function nature(S){
  // ---- fire
  function light(b,i){
   let q=b.pieces[i];if(q.fu||!matterList[q.m].burn)return
-  if(q.m===8){let p=where(b,i),kg=q.mass,mixed=b.pieces.some(x=>x.m===YELLOW);drop(b,i);return explode(p,kg*(mixed?2.2:1))}
+  if(q.m===8){let p=where(b,i),kg=q.mass,mixed=b.pieces.some(x=>x.m===ACID);drop(b,i);return explode(p,kg*(mixed?2.2:1))}
   q.fu=(q.m===LEAF?7:q.m===RESIN?60:22)+75*q.mass**.6*(q.m===LEAF?.1:1);q.T=max(q.T||0,560);b.rev=(b.rev||0)+1;on('ignite',{p:where(b,i),m:q.m})
  }
  function drop(b,i){
@@ -8858,17 +8862,90 @@ function machines(S){
   }
   list.sort((x,y)=>y[2]-x[2]);return k.skin=list.slice(0,60)
  }
+ // Build once per rigid island. Keep wall coordinates in the grid so thin
+ // sheet metal can close a chamber without being rounded to a full voxel.
+ function hullGrid(b,k){
+  let parts=k.list.map(i=>b.pieces[i]).filter(p=>p.m!==LEAF)
+  if(parts.length<4)return null
+  let bounds=parts.map(p=>[X,Y,Z].map(a=>spanOf(p.f,a)))
+  let axes=[0,1,2].map(a=>{
+   let edges=bounds.flatMap(e=>e[a]).sort((x,y)=>x-y),lo=edges[0],hi=edges.at(-1)
+   let cuts=[]
+   for(let x of edges)if(!cuts.length||x-cuts.at(-1)>.0011)cuts.push(x)
+   if(cuts.length>25)cuts=Array.from({length:25},(_,i)=>lo+(hi-lo)*i/24)
+   for(let i=1;i<10;i++){
+    let x=lo+(hi-lo)*i/10
+    if(cuts.every(y=>abs(y-x)>(hi-lo)*.025))cuts.push(x)
+   }
+   return cuts.sort((x,y)=>x-y).slice(1).map((v,i)=>[(v+cuts[i])/2,v-cuts[i]])
+  })
+  let [nx,ny,nz]=axes.map(v=>v.length),N=nx*ny*nz
+  if(!N)return null
+  let solid=new Uint8Array(N),stride=[1,nx,nx*ny]
+  parts.forEach((p,i)=>{
+   let planes=p.f.map(({p})=>{let n=faceOut(p);return [n,dot(n,p[0])+.0006]})
+   let [xs,ys,zs]=axes.map((v,a)=>v.map(([x],j)=>j).filter(j=>v[j][0]>=bounds[i][a][0]-.0006&&v[j][0]<=bounds[i][a][1]+.0006))
+   for(let z of zs)for(let y of ys)for(let x of xs){
+    let c=[axes[0][x][0],axes[1][y][0],axes[2][z][0]]
+    if(planes.every(([n,d])=>dot(n,c)<=d))solid[x+nx*(y+ny*z)]=1
+   }
+  })
+  let cells=[],edge=[]
+  for(let z=0;z<nz;z++)for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){
+   let i=x+nx*(y+ny*z)
+   if(solid[i])continue
+   let idx=[x,y,z],p=idx.map((j,a)=>axes[a][j][0]),d=idx.map((j,a)=>axes[a][j][1])
+   cells.push({i,p,d,v:d[0]*d[1]*d[2]})
+   edge[i]=[]
+   for(let a=0;a<3;a++)for(let sign of [-1,1]){
+    let j=idx[a]+sign,to=j<0||j>=axes[a].length?-1:i+sign*stride[a]
+    if(to>=0&&solid[to])continue
+    let face=p.slice();face[a]+=sign*d[a]/2
+    edge[i].push({to,face})
+   }
+  }
+  return {cells,edge,wet:new Uint8Array(N),queue:new Int32Array(N)}
+ }
+ // Flood only through openings below the waterline, including the rim of an
+ // open boat. The remaining submerged air displaces water at its own centroid.
+ function trapped(grid,up,y){
+  let {cells,edge,wet,queue}=grid,end=0
+  wet.fill(0)
+  for(let {i} of cells)for(let e of edge[i])if(e.to<0&&dot(up,e.face)+y<0){
+   wet[i]=1;queue[end++]=i;break
+  }
+  for(let j=0;j<end;j++)for(let {to,face} of edge[queue[j]]){
+   if(to>=0&&!wet[to]&&dot(up,face)+y<0){wet[to]=1;queue[end++]=to}
+  }
+  let sum=0,moment=[0,0,0],a=up.map(abs)
+  for(let {i,p,d,v} of cells)if(!wet[i]){
+   let height=dot(up,p)+y,extent=dot(a,d),vol=v*clip(.5-height/extent,0,1)
+   if(!vol)continue
+   sum+=vol
+   for(let j=0;j<3;j++)moment[j]+=p[j]*vol
+  }
+  return sum?{V:sum,c:mul(moment,1/sum)}:null
+ }
  function fluids(b,k,dt){
   let t=k.rb.translation(),l=arr(k.rb.linvel()),w=arr(k.rb.angvel()),speed=norm(l),spin=norm(w)
   let low=t.y<4&&land.height(k.p[0],k.p[2])<1.5,windy=speed>2.5||spin>6
   if(!low&&!windy&&t.y<1900)return
-  let r=k.rb.rotation(),q=[r.x,r.y,r.z,r.w],o=[t.x,t.y,t.z],base=S.origin(),wetV=0
+  let r=k.rb.rotation(),q=[r.x,r.y,r.z,r.w],o=[t.x,t.y,t.z],base=S.origin(),wetV=0,initialY=l[1]
+  let up=qRot(qInv(q),Y)
+  if(low&&k.list.length>=4&&land.height(k.p[0],k.p[2])<0){
+   if(k.hull===undefined)k.hull=hullGrid(b,k)
+   let air=k.hull&&trapped(k.hull,up,t.y)
+   if(air){
+    wetV+=air.V
+    k.rb.applyImpulseAtPoint({x:0,y:1000*S.gravity(0)*air.V*dt,z:0},vec(add(o,qRot(q,air.c))),false)
+   }
+  }
   if(low)for(let i of k.list){
-   let x=b.pieces[i],c=qRot(q,x.c),size=max(.05,min(x.V**(1/3),1)),y=c[1]+t.y,deep=clip(.5-y/size,0,1)
+   let x=b.pieces[i],c=qRot(q,x.c),range=spanOf(x.f,up),size=max(.001,range[1]-range[0]),y=c[1]+t.y,deep=clip(.5-y/size,0,1)
    if(!deep||land.height(c[0]+t.x+base[0],c[2]+t.z+base[2])>0)continue
    wetV+=deep*x.V;k.rb.applyImpulseAtPoint({x:0,y:1000*S.gravity(0)*x.V*deep*dt*(x.m===LEAF?.02:1),z:0},{x:c[0]+t.x,y,z:c[2]+t.z},false)
   }
-  if(wetV){let part=clip(wetV*1000/k.m,0,1);l=arr(k.rb.linvel());w=arr(k.rb.angvel());let e=exp(-dt*.55*part),f=exp(-dt*2.2*part);k.rb.setLinvel({x:l[0]*e,y:l[1]*exp(-dt*3*part),z:l[2]*e},false);k.rb.setAngvel({x:w[0]*f,y:w[1]*f,z:w[2]*f},false)}
+  if(wetV){let part=clip(wetV*1000/k.m,0,1);l=arr(k.rb.linvel());w=arr(k.rb.angvel());let e=exp(-dt*.55*part),f=exp(-dt*2.2*part);k.rb.setLinvel({x:l[0]*e,y:l[1]+initialY*(exp(-dt*3*part)-1),z:l[2]*e},false);k.rb.setAngvel({x:w[0]*f,y:w[1]*f,z:w[2]*f},false)}
   // The thin edge of space ends here: craft slow down instead of leaving for good.
   if(t.y>1900){let e=exp(-dt*(t.y-1900)/900);k.rb.setLinvel(vec(mul(arr(k.rb.linvel()),e)),true)}
   if(!windy)return
@@ -9199,6 +9276,15 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   let half=max(...face.map(p=>abs(dot(sub(p,c),e2)))),long=max(...face.map(p=>abs(dot(sub(p,c),e1)))),a=dot(d,e1),b=dot(d,e2)
   if(abs(b)<max(half*.5,.03))b=0
   if(abs(a)<max(long*.14,.03))a=0
+  // Align a thin wall to the rim of a larger face, using its rotated thickness.
+  if(hand.b.pieces.length===1){
+   let align=(x,limit,axis)=>{
+    if(limit<.1||abs(x)<limit-.09)return x
+    let [lo,hi]=spanOf(hand.b.pieces[0].f,qRot(qInv(mode.turn),axis))
+    return hi-lo<.05?Math.sign(x)*(limit-(hi-lo)/2):x
+   }
+   a=align(a,long,e1);b=align(b,half,e2)
+  }
   return add(h.at.p,qRot(h.at.q,add(c,add(mul(e1,a),mul(e2,b)))))
  }
  function join(){
@@ -9277,8 +9363,8 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
    if(q.m!==4)return say('樹脂は鉄に塗ると、錆を防げます')
    let b=h.b.wild?wake(h.b):h.b;b.pieces[h.i].co=1;b.rev=(b.rev||0)+1;release();on('coat',{p:h.p});return say('樹脂を塗りました。もう錆びません')
   }
-  if(edge.m===8&&q.m===ROCKET){let k=hand.b.mass*22;q.e=min(devFull[ROCKET]*3,(q.e||0)+k);release();on('coat',{p:h.p});return say('轟石を補給しました（燃料 '+round(q.e)+' 秒分）')}
-  if((edge.m===8||q.m===8)&&tool.E>40&&hard(edge.m===8?q.m:edge.m)){let own=edge.m===8;if(own){let m=hand.b.mass;release();return explode(h.p,m)}}
+  if(edge.m===8&&q.m===ROCKET){let k=hand.b.mass*22;q.e=min(devFull[ROCKET]*3,(q.e||0)+k);release();on('coat',{p:h.p});return say('火薬を補給しました（燃料 '+round(q.e)+' 秒分）')}
+  if((edge.m===8||q.m===8)&&tool.E>40&&hard(edge.m===8?q.m:edge.m)){return edge.m===8?life.light(hand.b,tool.piece):life.light(h.b.wild?wake(h.b):h.b,h.i)}
   if(q.m===4&&hot>650){
    // Forging: glowing iron is flattened along the blow instead of being cut.
    let b=wake(h.b);read(b);q=b.pieces[h.i];let l=mul(qRot(qInv(poseOf(b,h.i).q),h.n),-1),a=[X,Y,Z].map(v=>qRot(q.o||qId,v)).reduce((m,v)=>abs(dot(v,l))>abs(dot(m,l))?v:m),u=perp(a),e=spanOf(q.f,a),k=clip(1-tool.power*bite(tool,2)/520,.72,.97)
@@ -9366,7 +9452,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  // ---- blueprints: rebuilt from loose material lying near by
  function spawn(m,kind='block'){
   if(hand.b)return say('先に、手に持っている物を置いてください')
-  let f={block:()=>block(.32,.32,.32),plate:()=>block(1.6,.08,.7),beam:()=>block(.14,1.8,.14),wheel:()=>prism(16,.36,.36,.16),wing:()=>block(3,.05,.8),big:()=>block(.9,.9,.9)}[kind]
+  let f={block:()=>block(.32,.32,.32),sheet:()=>block(1,.012,1),plate:()=>block(1.6,.08,.7),beam:()=>block(.14,1.8,.14),wheel:()=>prism(16,.36,.36,.16),wing:()=>block(3,.05,.8),big:()=>block(.9,.9,.9)}[kind]
   let q=isDev(m)?makeDevice(m):{m,f:f()};hold(makeBody([q],[],[0,0,0],qId),O);on('built');return hand.b
  }
  function register(name){
@@ -10190,11 +10276,12 @@ function play(canvas,host,R){
   let all=[
    ['決まったレシピはありません。割る・くっつける・熱するの組み合わせで、何でも作れます。','「振る」で叩くと、黄色い輪の場所で割れます。「切る」の横・縦で向きを変えます。','「くっつける」で半透明の位置を確かめて「決定」。地面に向けると固定できます。','道具の威力は、重さ・刃の薄さ・柄の長さ・持つ位置で決まります。',host.touch?'左のスティックで移動（いっぱいに倒すと走る）、空いた所をなぞって見回し、物をタップして持つ。':'WASD 移動、Shift 走る、Space ジャンプ、E くっつける、Q 投げる・食べる、C 切る向き、R・T・G 回す、X 切り離す、Z 戻す、F 乗る・設定、B 設計図。'],
    ['黄鉄鉱や鉄を石に打つと火花が出て、枯れ草に火が付きます。','火を石や粘土で囲うほど熱くなります。赤鉄鉱は600℃で鉄、粘土は600℃でレンガ、砂岩は880℃でガラスになります。','赤く焼けた鉄は叩くと伸びます。鉄は水の中で錆びます。樹脂を持って叩くと防げます。','木の実と、小さく切った青スライムは食べられます。焼きすぎに注意。木の実を地面に固定すると木に育ちます。','赤は突進、緑は爆発、青は逃げます。スライムは木の実に向かって進みます。'],
-   ['ベアリング・モーター・熱エンジンは、オレンジの面に付けた物が回ります。','熱エンジンは周りとの温度差で回ります。火のそばで熱してください。','電気は、触れ合う鉄と機械の部品だけを伝わります。スイッチとトランジスタは両端の間を切り替え、トランジスタは横に電気が来ると通します。','部品を見て「設定」を押すと、前後・舵・上昇などの役割を変えられます。舵は、縦に付けたモーターの下に車輪を付けます。','翼は少し上向き、プロペラは羽根を少しねじると力が出ます。逆に進むときは「前後（逆）」に。','ロケットは轟石を持って叩くと燃料を補給できます。武装を外したドローンの浮遊核は、物を浮かせます。']
-  ],ty=y+56;leaf=leaf%3
+   ['ベアリング・モーター・熱エンジンは、オレンジの面に付けた物が回ります。','熱エンジンは周りとの温度差で回ります。火のそばで熱してください。','電気は、触れ合う鉄と機械の部品だけを伝わります。スイッチとトランジスタは両端の間を切り替え、トランジスタは横に電気が来ると通します。','部品を見て「設定」を押すと、前後・舵・上昇などの役割を変えられます。舵は、縦に付けたモーターの下に車輪を付けます。','翼は少し上向き、プロペラは羽根を少しねじると力が出ます。逆に進むときは「前後（逆）」に。','ロケットは火薬を持って叩くと燃料を補給できます。武装を外したドローンの浮遊核は、物を浮かせます。'],
+   ['鉄の船を作るには「素材」で「薄板」→「鉄」を選びます。底を広くし、四方を板で囲みましょう。','船べりを越えるまで荷物を積んだり、水面下にすき間があったりすると浸水します。','火薬と混酸は「素材」から出せます。通常モードでは遺跡や工場で黄緑色の混酸を探そう。','火薬の爆発を強める素材は混酸です。黄スライムにはこの効果はありません。']
+  ],ty=y+56;leaf=leaf%all.length
   for(let t of all[leaf]){let l=wrap(t,b,size);disc(x+20,ty,3,mint);for(let q of l){label(q,x+30,ty,size,paper,'left',b);ty+=gap}ty+=compact()?2:6}
-  label((leaf+1)+' / 3',x+w-18,y+28,12,muted,'right')
-  btn('次のページ',x+14,y+h-48,w/2-18,38,()=>{leaf=(leaf+1)%3});btn('閉じる',x+w/2+4,y+h-48,w/2-18,38,()=>open_(back==='title'?'title':''),true)
+  label((leaf+1)+' / '+all.length,x+w-18,y+28,12,muted,'right')
+  btn('次のページ',x+14,y+h-48,w/2-18,38,()=>{leaf=(leaf+1)%all.length});btn('閉じる',x+w/2+4,y+h-48,w/2-18,38,()=>open_(back==='title'?'title':''),true)
  }
  function book(){
   let [x,y,w,h]=card(480,560),b=sim.hand.b,have=sim.stock(),each=compact()?2:max(1,floor((h-172)/84)),pages=max(1,Math.ceil(sim.book.length/each));leaf=min(leaf,pages-1)
@@ -10216,7 +10303,7 @@ function play(canvas,host,R){
  function stockPage(){
   let [x,y,w,h]=card(500,580),cols=w>400?4:3,known=matterList.map((_,i)=>i).filter(i=>i!==LEAF&&!isSlime(i)||sim.found.has(i)),small=h<360,rows=max(1,floor((h-(small?150:190))/44)),per=rows*cols,n=Math.ceil(known.length/per);sheet=min(sheet,n-1)
   label('素材を出す',x+18,y+26,18);label('形',x+18,y+(small?50:56),12,muted)
-  let kinds=[['角材','block'],['板','plate'],['柱','beam'],['車輪','wheel'],['翼','wing'],['大きい塊','big']],bw=(w-28-5*5)/6
+  let kinds=[['角材','block'],['板','plate'],['柱','beam'],['車輪','wheel'],['翼','wing'],['塊','big'],['薄板','sheet']],bw=(w-28-5*6)/7
   kinds.forEach(([t,k],i)=>btn(t,x+14+i*(bw+5),y+(small?60:68),bw,34,()=>{shape=k},shape===k,12))
   let top=y+(small?102:114),cw=(w-28-(cols-1)*6)/cols
   known.slice(sheet*per,sheet*per+per).forEach((m,i)=>{let got=sim.found.has(m);btn(matterList[m].name,x+14+(i%cols)*(cw+6),top+floor(i/cols)*44,cw,38,()=>{if(sim.spawn(m,shape))open_('')},false,12.5)})

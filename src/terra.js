@@ -82,6 +82,7 @@ function terra(seed=1){
   let loot=(d,x,z,y)=>out.push({id:230+n++,kind:'dev',m:d,x:m.x+x,z:m.z+z,h:y??max(height(m.x+x,m.z+z),.4),seed:n*7+m.seed,b:0})
   if(m.kind==='wreck'){loot(SEAT,0,-1);loot(ENGINE,1.6,.4);loot(BEARING,-1.2,.8);loot(BEARING,-1.6,.2);if(r(9)<.5)loot(MOTOR,.4,1.8)}
   if(m.kind==='ruin'){for(let [d,p] of [[SOLAR,.9],[BATTERY,1],[MOTOR,1],[MOTOR,.6],[SWITCH,.8],[LAMP,.9],[SEAT,.7],[GATE,.6],[ENGINE,.5]])if(r(20+n)<p)loot(d,(n%3-1)*1.5,(floor(n/3)-1)*1.5)}
+  if(m.kind==='factory'||m.kind==='ruin')out.push({id:250,kind:'acid',x:m.x+2.4,z:m.z+2.4,h:max(height(m.x+2.4,m.z+2.4),m.h+.16),seed:m.seed,b:0})
   if(m.kind==='factory'){loot(BEARING,1.2,3.6);loot(BEARING,-1.2,3.6);loot(CORE,0,4.2)}
   if(m.kind==='sky')for(let [d,x,z] of [[ROCKET,-1.5,0],[ROCKET,1.5,0],[SOLAR,0,2],[BATTERY,0,-2],[SEAT,2,2]])loot(d,x,z,m.h+1)
   if(m.kind==='space')for(let [d,x,z] of [[ROCKET,-2,0],[ROCKET,2,0],[CORE,0,-2],[CORE,0,2],[SOLAR,-2,2],[LAMP,2,2]])loot(d,x,z,m.h+1)
@@ -121,6 +122,7 @@ function terra(seed=1){
   if(o.kind==='pyrite')return rock(3,.15+r(6)*.12,.85,.3)
   if(o.kind==='clay')return rock(5,.24+r(6)*.18,.5,.3)
   if(o.kind==='sandstone')return rock(6,.3+r(6)*.35,.8,.35)
+  if(o.kind==='acid')return makeBody([{m:ACID,f:prism(8,.09,.09,.22)}],[],[o.x,y+.12,o.z],qId)
   if(o.kind==='boom')return rock(8,.13+r(6)*.12,1.25,.3)
   if(o.kind==='dev'){let q=makeDevice(o.m),e=spanOf(q.f,Y);return makeBody([q],[],[o.x,o.h-e[0]+.25,o.z],qAxis(Y,r(1)*6))}
   if(siteNames[o.kind])return structure(o)

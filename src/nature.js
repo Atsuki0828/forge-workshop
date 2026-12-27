@@ -15,7 +15,7 @@ function nature(S){
  // ---- fire
  function light(b,i){
   let q=b.pieces[i];if(q.fu||!matterList[q.m].burn)return
-  if(q.m===8){let p=where(b,i),kg=q.mass,mixed=b.pieces.some(x=>x.m===YELLOW);drop(b,i);return explode(p,kg*(mixed?2.2:1))}
+  if(q.m===8){let p=where(b,i),kg=q.mass,mixed=b.pieces.some(x=>x.m===ACID);drop(b,i);return explode(p,kg*(mixed?2.2:1))}
   q.fu=(q.m===LEAF?7:q.m===RESIN?60:22)+75*q.mass**.6*(q.m===LEAF?.1:1);q.T=max(q.T||0,560);b.rev=(b.rev||0)+1;on('ignite',{p:where(b,i),m:q.m})
  }
  function drop(b,i){
