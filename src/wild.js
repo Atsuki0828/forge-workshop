@@ -20,14 +20,51 @@ function wildRandom(x,z,n=0){
 function groundWild(x,z){
  return (1.55*sin(x*.062)*cos(z*.054)+1.3*sin(z*.081+x*.024)+.6*sin(x*.14+z*.07))*clip((hypot(x,z)-9)/32,0,1)
 }
+// Mounting positions in the machine frame: x to the right, z to the rear. Pair parts straddle the centre line.
+const slotAt=i=>[(i%3-1)*.82,(Math.floor(i/3)-2)*.73]
+const pairModules=[0,3]
+function wildBalance(s){
+ let x=0,z=0,mass=44
+ for(let [i,k] of s.slots.entries())if(k>=0){
+  let [a,b]=slotAt(i),m=modulesWild[k][2]
+  mass+=m;z+=b*m
+  if(!pairModules.includes(k))x+=a*m
+ }
+ return {x:x/mass,z:z/mass}
+}
+function balanceName(b){
+ let side=b.x>.09?'右寄り':b.x< -.09?'左寄り':'',end=b.z>.22?'後ろ寄り':b.z< -.22?'前寄り':''
+ if(!side&&!end)return '重心 良好'
+ return '重心 '+[side,end].filter(Boolean).join('・')+'　'+[side&&'走ると'+side.slice(0,1)+'へ流れる',end==='後ろ寄り'&&'曲がりにくい',end==='前寄り'&&'離陸に速度が必要'].filter(Boolean).join('、')
+}
+// Fixed obstacles: circles (r) or boxes (hx,hz), h is the height that must be cleared.
+const wildSolids=[
+ ...towersWild.map(([x,z])=>({x,z,r:2.5,h:10})),
+ {x:-8,z:-5,hx:3.2,hz:2.45,h:4.2},
+ ...[[8,-9],[15,-17],[-19,-21]].map(([x,z])=>({x,z,r:.75,h:12}))
+]
+function solidPush(x,z,y,radius){
+ for(let o of wildSolids){
+  if(y>o.h)continue
+  let dx=x-o.x,dz=z-o.z
+  if(o.r){
+   let d=hypot(dx,dz),k=o.r+radius
+   if(d<k)return {x:o.x+(d?dx/d:1)*k,z:o.z+(d?dz/d:0)*k}
+  }else{
+   let px=o.hx+radius-abs(dx),pz=o.hz+radius-abs(dz)
+   if(px>0&&pz>0)return px<pz?{x:o.x+Math.sign(dx||1)*(o.hx+radius),z}:{x,z:o.z+Math.sign(dz||1)*(o.hz+radius)}
+  }
+ }
+}
 function wildStats(s){
  let count=modulesWild.map(()=>0),mass=44
  for(let v of s.slots)if(v>=0){count[v]++;mass+=modulesWild[v][2]}
  let [tires,motor,gun,wings,prop,armor,magnet,heal]=count
  let area=10*wings,weight=mass*9.81,drag=.52+.075*s.slots.filter(x=>x>=0).length
- let takeoff=area?sqrt(weight/(.6125*area*1.12)):Infinity
+ let balance=wildBalance(s)
+ let takeoff=area?sqrt(weight/(.6125*area*1.12))*(1+max(0,-balance.z)*.25):Infinity
  let thrust=315*prop,drive=tires?min(320*motor,weight*.85):0
- return {mass,area,drag,weight,takeoff,thrust,drive,gun,heal,magnet,tires,maxHP:100+65*armor}
+ return {mass,area,drag,weight,takeoff,thrust,drive,gun,heal,magnet,tires,balance,maxHP:100+65*armor}
 }
 function wildScene(){
  return {version:1,x:0,z:3,y:0,a:0,v:0,vy:0,hp:100,t:0,bag:[0,0,0],slots:Array(15).fill(-1),nodes:{},kills:0,flags:[],enemies:[],shots:[],cool:0,hurt:0,dead:0,travel:0,air:0,wave:0,flight:false,mark:null,cruise:false,auto:false,found:0}
@@ -124,10 +161,16 @@ function wildStep(s,key,dt,event=()=>{}){
    turn=clip(a*2,-1,1)
    let target=abs(a)>.55?0:min(s.flight?24:13,(d-3)*.76)
    gas=ride?clip((target-s.v)*.65,-1,1):target>0?1:0
+   // Steer around anything solid just ahead, keeping some way on so the turn carries the machine past it.
+   for(let look of abs(a)<1.3?[3,6,10]:[]){
+    let x=s.x+sin(s.a)*look,z=s.z-cos(s.a)*look,p=solidPush(x,z,s.y,1.6)
+    if(p&&hypot(x-q.x,z-q.z)>5){turn=(p.x-x)*cos(s.a)+(p.z-z)*sin(s.a)>=0?1:-1;gas=s.v<5?1:0;break}
+   }
   }
  }
  s.bank=(s.bank||0)+(turn-(s.bank||0))*min(1,dt*6)
- s.a+=turn*dt*(ride?1.95/(1+abs(s.v)*.034):2.95)
+ s.a+=turn*dt*(ride?1.95/(1+abs(s.v)*.034)/(1+max(0,m.balance.z)*.6):2.95)
+ if(ride)s.a+=m.balance.x*.22*clip(s.v/8,-1,1)*dt
  let fx=sin(s.a),fz=-cos(s.a)
  if(!ride)s.v=gas*5.6
  else{
@@ -143,10 +186,16 @@ function wildStep(s,key,dt,event=()=>{}){
  let lift=s.v>0?.6125*s.v**2*m.area*(s.flight?1.12:.08):0
  // Automatic pitch trim limits climb and helps novice pilots level out.
  let acc=(min(lift,m.weight*1.65)-m.weight)/m.mass
- s.vy+=dt*(acc-s.vy*.9-max(0,s.y-24)*2)
+ s.alt=clip((s.alt??24)+((key.rise||0)-(key.sink||0))*14*dt,3,70)
+ s.vy+=dt*(acc-s.vy*.9-max(0,s.y-s.alt)*2)
  let oldX=s.x,oldZ=s.z
  s.x+=fx*s.v*dt;s.z+=fz*s.v*dt;s.travel+=abs(s.v)*dt
  s.y=max(0,base+s.y+s.vy*dt-groundWild(s.x,s.z))
+ let pushed=solidPush(s.x,s.z,s.y,ride?1.5:.45)
+ if(pushed){
+  if(abs(s.v)>7){event('','bump');s.v*=-.18}else s.v*=.6
+  s.x=pushed.x;s.z=pushed.z
+ }
  if(!s.y)s.vy=0
  if(s.y>1)s.air+=dt
  if(s.race)skyPass(s,oldX,oldZ,event)

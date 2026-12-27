@@ -778,7 +778,7 @@ function game(canvas,host){
  function up(cancel=false){
   let d=drag;drag=hold=null;guides2=[];tool.setSnap(null)
   if(!d||cancel===true||d.moved)return
-  if(d.press)d.press();else if(d.tap>=0)tapPart(d.tap,d.x,d.y)
+  if(d.press){try{d.press()}catch(e){info(e.message)}}else if(d.tap>=0)tapPart(d.tap,d.x,d.y)
  }
  function press(k,on,ctrl=false){
   k=k.toLowerCase().replace('arrow','')
