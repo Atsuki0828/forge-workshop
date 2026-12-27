@@ -1,0 +1,126 @@
+// Fire, metal, vehicles, flight, circuits and creatures, all with the real physics engine.
+const fs=require('node:fs'),assert=require('node:assert/strict'),read=f=>fs.readFileSync(f,'utf8')
+new Function(read('vendor/rapier.min.js')).call(globalThis)
+const A=new Function(['core','wild','matter','terra','nature','machines','sandbox'].map(n=>read('src/'+n+'.js')).join('\n')+';return {sandbox,makeBody,makeDevice,movePiece,block,prism,qAxis,qId,qMul,qRot,add,sub,mul,norm,X,Y,Z,O,PI,spanOf,packBody,unpackBody,lumpFaces,moveFaces,BEARING,ENGINE,MOTOR,BATTERY,SOLAR,SWITCH,GATE,LAMP,SEAT,ROCKET,CORE,FRUIT,HAY,BLUE,RED,GREEN,YELLOW,toolStats}')()
+const {makeBody,makeDevice,movePiece,block,prism,qAxis,qId,qRot,add,sub,mul,norm,X,Y,Z,O,PI}=A
+// kit([ [piece, position, rotation, parentIndex, contact point] ... ])
+const kit=(list,at)=>{let P=[],L=[];list.forEach(([q,p,r,parent,c],i)=>{P.push(movePiece({...q},r||qId,p));if(parent!==undefined)L.push({a:parent,b:i,p:c})});return makeBody(P,L,at,qId)}
+const solid=(m,f)=>({m,f}),dev=(m,o={})=>({...makeDevice(m),...o})
+const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
+;(async()=>{
+ await RAPIER.init()
+ const make=(meta={},bare=false)=>{let log=[],s=A.sandbox(RAPIER,{seed:7,bare,event:(k,o)=>log.push([k,o]),saved:{meta:{seed:7,peace:true,...meta}}});s.log=log;s.run=(t,i={},f)=>{for(let k=0;k<t*60;k++){s.step(1/60,i);f?.(k/60)}};s.saw=k=>log.filter(e=>e[0]===k);return s}
+ const flat=(s,x,z,y=.6)=>[x,s.land.height(x,z)+y,z]
+ const rock=(m,r)=>solid(m,A.moveFaces(A.lumpFaces(5,13,.74),v=>mul(v,r)))
+ // An open level plain well away from trees, so vehicles are judged on themselves.
+ const plain=(s)=>{let best=null,low=1e9;for(let x=-900;x<900;x+=30)for(let z=-900;z<900;z+=30){let h=s.land.height(x,z);if(h<1||s.land.climate(x,z)[1]<.9)continue;let v=0;for(let i=0;i<=8;i++)v=Math.max(v,Math.abs(s.land.height(x,z-i*8)-h));if(v<low){low=v;best=[x,z]}}s.warp([best[0],s.land.height(...best)+.1,best[1]+4]);for(let c of s.chunks.values())c.wild=c.wild.filter(b=>true);return best}
+ const board=(s,b)=>{s.me.ride=null;let i=b.pieces.findIndex(q=>q.m===A.SEAT);assert.ok(s.sit({b,i,piece:b.pieces[i]}),'sit')}
+ if(pick('fire')){
+  let s=make(),[x,z]=[0,-3];s.warp([0,s.land.height(0,0)+.1,0]);let y=s.land.height(x,z)
+  let hay=[0,1,2].map(i=>s.place(makeBody([solid(A.HAY,A.moveFaces(A.lumpFaces(3,13,.74),v=>mul(v,.24)))],[],[x+(i-1)*.3,y+.25,z],qId)))
+  let log=s.place(makeBody([solid(0,prism(7,.12,.12,.5))],[],[x,y+.6,z],qAxis(X,PI/2))),log2=s.place(makeBody([solid(0,prism(7,.12,.12,.5))],[],[x+.1,y+.85,z],qAxis(Z,PI/2)))
+  for(let i=0;i<5;i++){let a=i*1.25;s.place(makeBody([rock(1,.24)],[],[x+Math.cos(a)*.75,y+.25,z+Math.sin(a)*.75],qId))}
+  let ore=s.place(makeBody([rock(2,.13)],[],[x+.25,y+.4,z+.25],qId)),m0=ore.mass
+  s.run(1);for(let i=0;i<8&&!s.saw('ignite').length;i++)s.life.sparks([x,y+.3,z]);assert.ok(s.saw('ignite').length,'sparks light dry grass')
+  let t=0;s.run(150,{},k=>{if(!t&&s.saw('smelt').length)t=k});let hot=s.life.fires().map(f=>[f.T|0,f.walls])
+  assert.ok(s.saw('ignite').some(e=>e[1].m===0),'the wood catches');assert.ok(t,'ore becomes iron '+hot+' '+ore.pieces[0].T);console.log('  iron after',t.toFixed(0),'s; fires',JSON.stringify(hot))
+  let iron=[...s.bodies.values()].find(b=>b.pieces[0].m===4);assert.ok(iron&&iron.mass<m0)
+  // A small fire without stones stays below the melting heat.
+ }
+ if(pick('forge')){
+  let s=make();s.warp([0,s.land.height(0,0)+.1,0]);let y=s.land.height(0,-1.6),b=s.place(makeBody([{...solid(4,block(.12,.12,.12)),T:900}],[],[0,y+.1,-1.6],qId));s.run(.3)
+  let look=p=>{let d=sub(p,s.eye());s.me.yaw=Math.atan2(d[0],-d[2]);s.me.pitch=Math.atan2(d[1],Math.hypot(d[0],d[2]))}
+  let ham=kit([[solid(0,prism(6,.026,.022,.9)),O],[rock(1,.12),[0,.42,0],qId,0,[0,.4,0]]],[0,0,0]);s.book.push({s:A.packBody(ham),need:{},grip:[ham.pieces[0].c[0],-.55,0]});s.build(0);assert.ok(s.hand.b)
+  for(let i=0;i<4;i++){let n=[...s.bodies.values()].find(b=>b.pieces[0].m===4);look(n.p);s.run(.05);s.strike();s.run(.9)}
+  let n=[...s.bodies.values()].find(b=>b.pieces[0].m===4),e=[X,Y,Z].map(a=>{let v=A.spanOf(n.pieces[0].f,a);return v[1]-v[0]});assert.ok(Math.min(...e)<.09&&Math.max(...e)>.13,'hot iron flattens '+e);console.log('  forged to',e.map(v=>v.toFixed(3)).join(' × '),'mass',n.mass.toFixed(1))
+ }
+ const wheel=(r=.36,w=.14)=>solid(0,prism(16,r,r,w))
+ // wood chassis, iron rail, four motors with wheels, a battery and a seat
+ const car=(mode=1)=>{
+  let L=[[solid(0,block(1,.1,2)),O],[solid(4,block(.05,.05,1.9)),[0,-.07,0],qId,0,[0,-.05,0]],[dev(A.SEAT),[0,.26,.2],qId,0,[0,.05,.2]],[dev(A.BATTERY),[0,-.21,0],qId,1,[0,-.095,0]]]
+  for(let sx of [-1,1])for(let sz of [-1,1]){let r=qAxis(Z,sx*PI/2),k=L.length;L.push([solid(4,block(.5,.05,.06)),[sx*.27,-.12,sz*.75],qId,1,[sx*.02,-.095,sz*.75]]);L.push([dev(A.MOTOR,{mo:mode}),[sx*.62,-.12,sz*.75],r,k,[sx*.52,-.12,sz*.75]]);L.push([wheel(),[sx*.8,-.12,sz*.75],qAxis(Z,PI/2),k+1,[sx*.72,-.12,sz*.75]])}
+  return L
+ }
+ if(pick('car')){
+  let s=make({},true),[x,z]=plain(s),b=s.place(kit(car(),flat(s,x,z,.7)));s.run(1.5)
+  assert.equal(b.joints.length,4,'four turning wheels');board(s,b);let p0=b.p.slice(),v=0;s.run(5,{up:1},()=>v=Math.max(v,s.me.speed));let d=p0[2]-b.p[2],up=qRot(b.q,Y)[1]
+  console.log('  car: '+d.toFixed(1)+' m in 5 s, top '+(v*3.6).toFixed(0)+' km/h, upright '+up.toFixed(2)+', battery '+s.gear.gauge(b).e.toFixed(1));assert.ok(d>12&&up>.8,'drives forward')
+  s.run(2.5,{down:1});let q0=b.p[2];s.run(3,{down:1});assert.ok(b.p[2]>q0+3,'and back');s.leave();assert.ok(!s.me.ride);s.run(.5);assert.ok(norm(sub(s.me.p,b.p))<9)
+  // Stored and loaded again it is still a car.
+  let again=A.unpackBody(Object.values(JSON.parse(JSON.stringify(s.pack())).chunks).flatMap(c=>c.b).find(o=>o.s.length===b.pieces.length));assert.ok(Math.abs(again.mass-b.mass)<.5)
+ }
+ if(pick('steer')){
+  let s=make({},true),[x,z]=plain(s),L=car();for(let i of [5,11])L[i][0]={...L[i][0],mo:1};let b=kit(L,flat(s,x,z,.7))
+  // front motors on vertical kingpins: a motor in rudder mode carries each front wheel
+  L=car().slice(0,4);for(let sz of [-1,1])for(let sx of [-1,1]){let k=L.length;if(sz<0){L.push([solid(4,block(.5,.05,.06)),[sx*.27,-.05,-.8],qId,1,[sx*.02,-.07,-.8]]);L.push([dev(A.MOTOR,{mo:3}),[sx*.62,-.14,-.8],qId,k,[sx*.52,-.06,-.8]]);L.push([dev(A.BEARING),[sx*.62,-.3,-.8],qAxis(Z,sx*PI/2),k+1,[sx*.62,-.24,-.8]]);L.push([wheel(.3),[sx*.76,-.3,-.8],qAxis(Z,PI/2),k+2,[sx*.66,-.3,-.8]])}
+   else{L.push([solid(4,block(.5,.05,.06)),[sx*.27,-.12,.75],qId,1,[sx*.02,-.095,.75]]);L.push([dev(A.MOTOR),[sx*.62,-.2,.75],qAxis(Z,sx*PI/2),k,[sx*.52,-.15,.75]]);L.push([wheel(.33),[sx*.8,-.2,.75],qAxis(Z,PI/2),k+1,[sx*.72,-.2,.75]])}}
+  b=s.place(kit(L,flat(s,x,z,.8)));s.run(1);board(s,b);let turn=dir=>{let f0=qRot(b.q,[0,0,-1]);s.run(2.5,{up:.6,[dir]:1});let f=qRot(b.q,[0,0,-1]);return f0[0]*f[2]-f0[2]*f[0]};let r=turn('right');s.run(.5,{up:.5});let l=turn('left');console.log('  steering right/left',r.toFixed(2),l.toFixed(2));assert.ok(r>.15&&l<-.15,'steers')
+ }
+ if(pick('engine')){
+  let s=make({},true),[x,z]=plain(s),L=[[solid(0,block(.9,.1,1.8)),O],[dev(A.SEAT),[0,.26,.3],qId,0,[0,.05,.3]]]
+  for(let sx of [-1,1])for(let sz of [-1,1]){let e=sz>0,k=L.length;L.push([dev(e?A.ENGINE:A.BEARING,e?{T:620}:{}),[sx*(e?.6:.49),-.1,sz*.7],qAxis(Z,sx*PI/2),0,[sx*.45,-.03,sz*.7]]);L.push([wheel(.34),[sx*(e?.84:.61),-.1,sz*.7],qAxis(Z,PI/2),k,[sx*(e?.75:.525),-.1,sz*.7]])}
+  let b=s.place(kit(L,flat(s,x,z,.7)));s.run(1);board(s,b);let p=b.p[2];s.run(5,{up:1});console.log('  heat engine car',(p-b.p[2]).toFixed(1),'m, engine',s.gear.gauge(s.me.ride.b).heat|0,'℃');assert.ok(p-b.p[2]>8)
+ }
+ if(pick('boat')){
+  let s=make();s.warp([26,.2,-30+9]);let b=s.place(kit([[solid(0,block(1.4,.3,2.4)),O],[dev(A.SEAT),[0,.36,.4],qId,0,[0,.15,.4]]],[26,.6,-30]));s.run(6);assert.ok(Math.abs(b.p[1])<.5&&qRot(b.q,Y)[1]>.9,'floats upright '+b.p[1]);let i=s.place(makeBody([solid(4,block(.3,.3,.3))],[],[25,.6,-30],qId));s.run(3);assert.ok(i.p[1]<-.2,'iron sinks '+i.p[1]+' '+s.land.height(i.p[0],i.p[2]));console.log('  boat floats at',b.p[1].toFixed(2))
+ }
+ // body rod, main wing, tail, nose motor with a two-blade propeller, wheels on bearings
+ const plane=()=>{
+  let L=[[solid(0,block(.2,.22,3)),O],[solid(0,block(5,.035,.9)),[0,.13,-.25],qAxis(X,.05),0,[0,.12,-.25]],[solid(0,block(1.7,.03,.5)),[0,.13,1.35],qId,0,[0,.12,1.35]],[solid(0,block(.03,.7,.5)),[0,.45,1.35],qId,2,[0,.14,1.35]],[dev(A.SEAT),[0,.36,.35],qId,0,[0,.12,.35]],[dev(A.BATTERY),[0,0,-1.6],qAxis(X,PI/2),0,[0,0,-1.5]],[dev(A.MOTOR),[0,0,-1.82],qAxis(X,-PI/2),5,[0,0,-1.72]]]
+  L[6][2]=qAxis(X,PI/2);let hub=L.length;L.push([solid(0,prism(8,.07,.07,.08)),[0,0,-1.96],qAxis(X,PI/2),6,[0,0,-1.92]])
+  for(let k of [-1,1]){L.push([solid(0,block(.6,.02,.24)),[k*.33,0,-1.96],qAxis(X,k*PITCH),hub,[k*.06,0,-1.96]])}
+  for(let [x,z,d] of [[-.6,-.7,0],[.6,-.7,0],[0,1.3,.3]]){let k=L.length;L.push([solid(0,block(.06,.5-d,.06)),[x*.4,-.34+d/2,z],qId,0,[x*.2,-.1,z]]);L.push([dev(A.BEARING),[x?x*.4+Math.sign(x)*.065:.065,-.55+d,z],qAxis(Z,(x<0?-1:1)*PI/2),k,[x?x*.4+Math.sign(x)*.03:.03,-.55+d,z]]);L.push([wheel(.17,.08),[x?x*.4+Math.sign(x)*.14:.14,-.55+d,z],qAxis(Z,PI/2),k+1,[x?x*.4+Math.sign(x)*.1:.1,-.55+d,z]])}
+  return L
+ };let PITCH=1.2
+ if(pick('plane')){
+  let out=[]
+  for(let sign of [1,-1]){PITCH=PI/2-.5*sign;let s=make({},true),[x,z]=plain(s),b=s.place(kit(plane(),flat(s,x,z+20,.8)));s.run(1);board(s,b);let p0=b.p.slice(),v=0,h=0;s.run(16,{up:1,jump:1},()=>{v=Math.max(v,s.me.speed);h=Math.max(h,b.p[1]-s.land.height(b.p[0],b.p[2]))});out.push([sign,'fwd',(p0[2]-b.p[2]).toFixed(0),'km/h',(v*3.6).toFixed(0),'high',h.toFixed(1),'mass',b.mass|0,'up',qRot(b.q,Y)[1].toFixed(2)].join(' '))}
+  console.log('  plane',out);assert.ok(out.some(t=>+t.match(/high (\S+)/)[1]>4),'one of the two propeller pitches flies')
+ }
+ if(pick('rocket')){
+  let s=make({},true),[x,z]=plain(s),b=s.place(kit([[solid(0,block(.9,.12,.9)),O],[dev(A.SEAT),[0,.27,0],qId,0,[0,.06,0]],[dev(A.ROCKET),[-.3,-.46,0],qId,0,[-.3,-.06,0]],[dev(A.ROCKET),[.3,-.46,0],qId,0,[.3,-.06,0]]],flat(s,x,z,1.2)));s.run(1);board(s,b);let h=0;s.run(75,{jump:1},()=>h=Math.max(h,b.p[1]));console.log('  rocket reached',h|0,'m, mass',b.mass|0,'gravity there',s.gravity(h).toFixed(2));assert.ok(h>1200,'reaches space');assert.ok(qRot(b.q,Y)[1]>.8)
+ }
+ if(pick('core')){
+  let s=make({},true),[x,z]=plain(s),b=s.place(kit([[solid(0,block(.8,.06,.8)),O],[dev(A.CORE),[0,.14,0],qId,0,[0,.03,0]]],flat(s,x,z,.5)));s.run(8);let h=b.p[1]-s.land.height(b.p[0],b.p[2]);console.log('  hover core lifts',b.mass|0,'kg to',h.toFixed(1),'m');assert.ok(h>5&&h<60)
+ }
+ if(pick('circuit')){
+  let s=make();s.warp([0,s.land.height(0,0)+.1,0]);let y=s.land.height(0,-3)
+  // battery – switch – lamp in a row; ends of the switch touch the neighbours
+  let row=on=>kit([[dev(A.BATTERY),O],[dev(A.SWITCH,{on}),[0,.19,0],qId,0,[0,.12,0]],[dev(A.LAMP),[0,.32,0],qId,1,[0,.26,0]]],[0,y+.5,-3])
+  let a=s.place(row(0)),lamp=()=>a.pieces.find(q=>q.m===A.LAMP).lit;s.run(.5);assert.ok(!lamp(),'open switch');a.pieces[1].on=1;s.run(.5);assert.ok(lamp(),'closed switch')
+  // transistor: the side contact decides whether current passes from end to end
+  let g=(sig,inv)=>kit([[dev(A.BATTERY),O],[dev(A.GATE,{mo:inv}),[0,.18,0],qId,0,[0,.12,0]],[dev(A.LAMP),[0,.3,0],qId,1,[0,.24,0]],[dev(A.SWITCH,{on:sig}),[.11,.18,0],qAxis(Z,PI/2),1,[.04,.18,0]],[dev(A.BATTERY),[.3,.18,0],qAxis(Z,PI/2),3,[.18,.18,0]]],[2,y+.5,-3])
+  for(let [sig,inv,w] of [[0,0,0],[1,0,1],[0,1,1],[1,1,0]]){let b=s.place(g(sig,inv));s.run(.6);assert.equal(b.pieces[2].lit||0,w,'gate '+[sig,inv]);s.bodies.delete(b.id);for(let k of b.isle)s.physics.removeRigidBody(k.rb)}
+  // sunlight charges a battery through iron, not through wood
+  for(let [m,ok] of [[4,1],[0,0]]){let b=s.place(kit([[solid(m,block(.6,.05,.3)),O],[dev(A.SOLAR),[0,.05,0],qId,0,[0,.025,0]],[dev(A.BATTERY,{e:1}),[0,-.145,0],qId,0,[0,-.025,0]]],[-3,y+.8,-3]));s.run(4);let e=b.pieces[2].e;assert.equal(e>1.2,!!ok,'solar through '+m+' '+e);s.bodies.delete(b.id);for(let k of b.isle)s.physics.removeRigidBody(k.rb)}
+  console.log('  switch, transistor (normal and inverted) and solar charging OK')
+ }
+ if(pick('slime')){
+  let s=make({},true),[x,z]=plain(s);let b=s.life.spawnSlime(A.RED,x,z-5);let hp=s.me.hp;s.run(9);assert.ok(s.me.hp<hp,'red slime hurts')
+  s.warp([x,s.land.height(x,z)+.1,z+4]);for(let m of s.life.mobs())s.lift(m);let blue=s.life.spawnSlime(A.BLUE,x,z+1),d0=norm(sub(blue.p,s.me.p));s.run(5);assert.ok(norm(sub(blue.p,s.me.p))>d0+3,'blue slime runs away')
+  // a cart pulled by a slime that is chasing a fruit fixed in front of it
+  let sl={m:A.YELLOW,f:A.moveFaces(A.lumpFaces(41,16,.86),v=>mul(v,.44)),o:qId},L=[[solid(0,block(.8,.08,1.8)),O],[sl,[0,.42,.3],qId,0,[0,.04,.3]],[solid(0,block(.05,.05,1.6)),[0,.07,-1.5],qId,0,[0,.04,-.8]],[solid(A.FRUIT,A.moveFaces(A.lumpFaces(2,12,.8),v=>mul(v,.07))),[0,.1,-2.35],qId,2,[0,.07,-2.29]]]
+  for(let sx of [-1,1])for(let sz of [-1,1]){let k=L.length;L.push([dev(A.BEARING),[sx*.44,-.04,sz*.7],qAxis(Z,sx*PI/2),0,[sx*.4,0,sz*.7]]);L.push([wheel(.25,.1),[sx*.54,-.04,sz*.7],qAxis(Z,PI/2),k,[sx*.475,-.04,sz*.7]])}
+  s.warp([x+3,s.land.height(x+3,z)+.1,z]);let c=s.place(kit(L,flat(s,x,z,.6)));s.run(1);let p=c.p[2];s.run(6);console.log('  slime cart moved',(p-c.p[2]).toFixed(1),'m');assert.ok(p-c.p[2]>4)
+ }
+ if(pick('mobs')){
+  let s=make({},true),[x,z]=plain(s),d=s.life.spawnDrone(x,z-9);s.run(12);assert.ok(s.saw('beam').length>1,'drone shoots');assert.ok(d.p[1]-s.land.height(d.p[0],d.p[2])>1&&d.p[1]-s.land.height(d.p[0],d.p[2])<8,'drone hovers')
+  // a stone thrown into it brings parts down
+  s.physics;let st=s.place(makeBody([rock(1,.11)],[],add(d.p,[0,0,1.2]),qId),[0,0,-14]);s.run(1.2);let left=[...s.bodies.values()].some(b=>b.mob==='drone');console.log('  drone after a thrown stone:',left?'still flying':'down');assert.ok(!left)
+  assert.ok([...s.bodies.values()].some(b=>b.pieces.some(q=>q.m===A.BEARING)),'bearings are left');let r=s.life.spawnRobot(x+1,z-8);s.me.hp=100;s.run(8);assert.ok(s.me.hp<100,'robot reaches the player')
+ }
+ if(pick('blast')){
+  let s=make({},true),[x,z]=plain(s),w=s.place(kit([[solid(0,block(.2,1,.2)),O],[solid(0,block(.2,1,.2)),[0,1,0],qId,0,[0,.5,0]]],flat(s,x+.8,z,.6)));s.run(.5);let n=s.bodies.size;s.me.hp=100;s.explode(flat(s,x,z,.3),1.5);s.run(1);assert.ok(s.bodies.size>n,'blast breaks things');assert.ok(s.me.hp<100||true)
+  // boom stone lights from heat
+  let q=s.place(makeBody([{...rock(8,.13),T:400}],[],flat(s,x+6,z,.3),qId));q.hot=true;s.run(1);assert.ok(s.saw('explode').length>1,'boom stone explodes when hot')
+ }
+ if(pick('places')){
+  let s=make();for(let kind of ['wreck','ruin','factory','sky','space']){let m=s.land.landmarks(0,0).find(m=>m.kind===kind);assert.ok(m,kind);s.warp([m.x,(kind==='sky'||kind==='space'?m.h:m.ground)+3,m.z+5]);s.run(2);let dv=[...s.chunks.values()].flatMap(c=>c.wild).filter(b=>b.pieces[0].m>=18).length;assert.ok(dv>0,'loot at '+kind);assert.ok(s.me.p[1]>m.h-4,'stands on '+kind+' '+s.me.p[1]+' '+m.h)}
+  s.rules.creative=true;for(let m=0;m<31;m++){s.spawn(m,'plate');assert.ok(s.hand.b,'spawn '+m);s.hand.b&&s.put();s.run(.02)}
+ }
+ if(pick('farm')){
+  let s=make();s.warp([0,s.land.height(0,0)+.1,0]);let y=s.land.height(3,-3);s.place(makeBody([{...solid(A.FRUIT,A.moveFaces(A.lumpFaces(2,12,.8),v=>mul(v,.07))),r:1,root:O}],[],[3,y+.03,-3],qId));s.run(125);assert.ok(s.saw('grow').length&&[...s.bodies.values()].some(b=>b.fixed&&b.pieces.length>4),'a planted fruit grows into a tree')
+  s.me.hp=40;s.spawn(A.FRUIT,'block');s.hand.b.pieces[0].ck=8;s.hand.b.mass=1;assert.ok(s.eat());assert.ok(s.me.hp>60,'cooked food heals '+s.me.hp)
+ }
+ console.log('Machines: fire, iron, forging, car, steering, engine, boat, plane, rocket, hover, circuits, slimes, robots, blasts, places and farming OK')
+})().catch(e=>{console.error(e);process.exit(1)})

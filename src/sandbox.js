@@ -8,9 +8,10 @@ function sandbox(R,options={}){
  world.timestep=1/60
  const o=[0,0,0],bodies=new Map(),owner=new Map(),chunks=new Map(),wilds=new Map(),dirty=new Set(),unsaved=new Set(),liveIn=new Set()
  let nextId=meta.next||1,time=0,rest=0,swing=null,history=[],aim=null
- const me={p:meta.p||[0,land.height(0,0),0],yaw:meta.yaw||0,pitch:meta.pitch??-.1,vy:0,ground:true,wet:false,speed:0}
+ const me={p:meta.p||[0,land.height(0,0),0],yaw:meta.yaw||0,pitch:meta.pitch??-.1,vy:0,ground:true,wet:false,speed:0,hp:meta.hp??100,hurt:-9,ride:null}
  const hand={b:null,grip:O,stats:null},mode={join:false,cut:0,turn:qId,snap:true}
- const book=(meta.book||[]).slice(),done=meta.done||{}
+ const book=(meta.book||[]).slice(),done=meta.done||{},found=new Set(meta.found||[]),rules={creative:!!meta.creative,peace:!!meta.peace}
+ let clock=meta.clock??80
  const ck=(x,z)=>floor(x/CHUNK)+','+floor(z/CHUNK)
  const record=k=>{if(!records.has(k))records.set(k,{gone:[],b:[]});return records.get(k)}
  const touch=k=>{dirty.add(k);unsaved.add(k)}
@@ -19,34 +20,71 @@ function sandbox(R,options={}){
  // ---- physics bodies
  const PLAYER=1,SOLID=2,LEAVES=4,groups=(member,filter)=>(member<<16)|filter
  function embody(b,still){
-  let d=(b.fixed||still?R.RigidBodyDesc.fixed():R.RigidBodyDesc.dynamic()),t=inScene(b.p)
-  b.rb=world.createRigidBody(d.setTranslation(t.x,t.y,t.z).setRotation(quat(b.q)).setLinearDamping(.06).setAngularDamping(.35).setCcdEnabled(b.mass<60))
-  b.pieces.forEach((q,i)=>{
-   let pts=[];for(let {p} of q.f)for(let v of p)pts.push(...v)
-   let c=R.ColliderDesc.convexHull(new Float32Array(pts))
-   if(!c)return
-   let leaf=q.m===LEAF
-   c.setDensity(matterList[q.m].rho).setFriction(leaf?.9:.75).setRestitution(.05).setCollisionGroups(groups(leaf?LEAVES:SOLID,leaf?SOLID:PLAYER|SOLID|LEAVES))
-   owner.set(world.createCollider(c,b.rb).handle,[b,i])
+  let is=b.pieces.length>1?islands(b):{of:[0],groups:[[0]],hinges:[]},t=inScene(b.p)
+  b.of=is.of
+  b.isle=is.groups.map((list,k)=>{
+   let fixed=!!still||list.some(i=>b.pieces[i].r),m=list.reduce((a,i)=>a+b.pieces[i].mass,0),d=fixed?R.RigidBodyDesc.fixed():R.RigidBodyDesc.dynamic()
+   let rb=world.createRigidBody(d.setTranslation(t.x,t.y,t.z).setRotation(quat(b.q)).setLinearDamping(.02).setAngularDamping(is.groups.length>1?.08:.35).setCcdEnabled(m<60&&!still))
+   for(let i of list){
+    let q=b.pieces[i],pts=[];for(let {p} of q.f)for(let v of p)pts.push(...v)
+    let disc=!still&&q.m!==LEAF&&roundOf(q),c=disc?R.ColliderDesc.cylinder(disc.h/2,disc.r):R.ColliderDesc.convexHull(new Float32Array(pts))
+    if(!c)continue
+    if(disc){let u=perp(disc.axis);c.setTranslation(...disc.c).setRotation(quat(qBasis(u,disc.axis,cross(u,disc.axis))))}
+    let soft=q.m===LEAF
+    c.setDensity(matterList[q.m].rho).setFriction(soft?.9:isSlime(q.m)?.3:.8).setRestitution(isSlime(q.m)?.3:.04).setCollisionGroups(groups(soft?LEAVES:SOLID,soft?SOLID:PLAYER|SOLID|LEAVES))
+    if(is.groups.length>1)c.setActiveHooks(R.ActiveHooks.FILTER_CONTACT_PAIRS)
+    owner.set(world.createCollider(c,rb).handle,[b,i])
+   }
+if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.length===b.pieces.length)rb.lockRotations(true,true)
+   return {rb,p:b.p,q:b.q,list,fixed,m,v:O}
   })
-  b.v=O
+  b.joints=still?[]:is.hinges.map(h=>{
+   let A=b.isle[is.of[h.dev]],B=b.isle[is.of[h.other]],a={x:h.p[0],y:h.p[1],z:h.p[2]},j=world.createImpulseJoint(R.JointData.revolute(a,a,{x:h.axis[0],y:h.axis[1],z:h.axis[2]}),A.rb,B.rb,true)
+   j.setContactsEnabled(false)
+   return {...h,joint:j,A,B,I:spinInertia(b,B.list,h.p,h.axis),w:0}
+  })
+  b.rb=b.isle[0].rb;b.slimes=b.pieces.map((q,i)=>slimeAlive(q)?i:-1).filter(i=>i>=0)
+  b.live=b.isle.some(k=>!k.fixed);b.devs=b.pieces.some(q=>isDev(q.m))
  }
+ // Parts of one construct pass through each other, so wheels and propellers never jam against their own mounts.
+ const hooks={filterContactPair:(c1,c2)=>{let a=owner.get(c1),b=owner.get(c2);return a&&b&&a[0]===b[0]?null:R.SolverFlags.COMPUTE_IMPULSE},filterIntersectionPair:()=>true}
+ const quiet=new R.EventQueue(true)
  function disembody(b){
   if(!b.rb)return
-  for(let i=0;i<b.rb.numColliders();i++)owner.delete(b.rb.collider(i).handle)
-  world.removeRigidBody(b.rb);b.rb=null
+  for(let k of b.isle){for(let i=0;i<k.rb.numColliders();i++)owner.delete(k.rb.collider(i).handle);world.removeRigidBody(k.rb)}
+  b.rb=null;b.isle=null;b.joints=[]
  }
  function read(b){
   if(!b.rb)return b
-  let t=b.rb.translation(),q=b.rb.rotation()
-  b.p=[t.x+o[0],t.y,t.z+o[2]];b.q=[q.x,q.y,q.z,q.w]
+  for(let k of b.isle){let t=k.rb.translation(),q=k.rb.rotation();k.p=[t.x+o[0],t.y,t.z+o[2]];k.q=[q.x,q.y,q.z,q.w]}
+  b.p=b.isle[0].p;b.q=b.isle[0].q
   return b
  }
+ // Where piece i of a body is now: pose of the rigid island that carries it.
+ const poseOf=(b,i)=>b.isle?b.isle[b.of[i]]:b
+ const spotOf=(b,i)=>{let k=poseOf(b,i);return add(k.p,qRot(k.q,b.pieces[i].c))}
+ // A copy with every turning part frozen where it stands, ready to be edited or stored.
+ function baked(b){
+  let c={...b,pieces:b.pieces.map(q=>({...q})),links:b.links.map(l=>({...l})),rb:null,isle:null,joints:null}
+  if(!b.isle||b.isle.length<2)return c
+  let inv=qInv(b.q),rel=b.isle.map(k=>[qNorm(qMul(inv,k.q)),qRot(inv,sub(k.p,b.p))])
+  b.pieces.forEach((q,i)=>{let k=b.of[i];if(k)movePiece(c.pieces[i],...rel[k])})
+  c.links.forEach(l=>{let k=b.of[l.a]===b.of[l.b]||hasHinge(b.pieces[l.a].m)?b.of[l.a]:b.of[l.b];if(k)l.p=add(qRot(rel[k][0],l.p),rel[k][1])})
+  return c
+ }
+ const frozen=b=>packBody(b.isle&&b.isle.length>1?recenter(baked(read(b))):read(b))
  function place(b,velocity=O){
   b.id=b.id||nextId++
   bodies.set(b.id,b);embody(b)
-  if(!b.fixed&&norm(velocity))b.rb.setLinvel({x:velocity[0],y:velocity[1],z:velocity[2]},true)
+  if(norm(velocity))for(let k of b.isle)if(!k.fixed){k.rb.setLinvel({x:velocity[0],y:velocity[1],z:velocity[2]},true);k.v=velocity}
   return b
+ }
+ // Takes a live body out of the physics for editing.
+ function lift(raw){let b=wake(raw),v=b.rb.linvel();read(b);let c=baked(b);remove(b);c.speed=[v.x,v.y,v.z];return c}
+ // Rebuilds a body whose material or shape changed.
+ function renew(b){
+  if(hand.b===b){let c=bodyMass(b);for(let q of b.pieces)movePiece(q,qId,mul(c,-1));for(let l of b.links)l.p=sub(l.p,c);hand.grip=sub(hand.grip,c);hand.stats=toolStats(b,hand.grip);b.rev=(b.rev||0)+1;return b}
+  let c=lift(b);c.rev=(b.rev||0)+1;recenter(c);return place(c,c.speed)
  }
  function remove(b){disembody(b);bodies.delete(b.id)}
 
@@ -54,7 +92,7 @@ function sandbox(R,options={}){
  function wildOf(k){
   if(!wilds.has(k)){
    let [x,z]=k.split(',').map(Number)
-   wilds.set(k,land.objects(x,z).map(w=>({w,b:null})))
+   wilds.set(k,(options.bare?[]:land.objects(x,z)).map(w=>({w,b:null})))
    if(wilds.size>260)for(let j of wilds.keys()){if(!chunks.has(j)&&j!==k){wilds.delete(j);break}}
   }
   let gone=records.get(k)?.gone||[]
@@ -72,14 +110,19 @@ function sandbox(R,options={}){
   let t=inScene([(cx+.5)*CHUNK,0,(cz+.5)*CHUNK]),ground=world.createRigidBody(R.RigidBodyDesc.fixed().setTranslation(t.x,0,t.z))
   world.createCollider(R.ColliderDesc.heightfield(n,n,h,{x:CHUNK,y:1,z:CHUNK}).setFriction(.9).setCollisionGroups(groups(SOLID,PLAYER|SOLID|LEAVES)),ground)
   let c={ground,wild:[]};chunks.set(k,c)
-  for(let e of wildOf(k)){let b=form(e);b.wild=[k,e.w.id];embody(b,true);c.wild.push(b)}
+  for(let e of wildOf(k)){let b=form(e);b.wild=[k,e.w.id];b.fumarole=e.w.kind==='fumarole';embody(b,true);c.wild.push(b)}
   let r=records.get(k)
   if(r&&r.b.length){for(let s of r.b)place(unpackBody(s));r.b=[];dirty.add(k);liveIn.add(k)}
  }
  function closeChunk(k){
   let c=chunks.get(k);chunks.delete(k)
   world.removeRigidBody(c.ground);c.wild.forEach(disembody)
-  for(let b of [...bodies.values()])if(ck(...flat(read(b).p))===k){record(k).b.push(packBody(b));remove(b);touch(k)}
+  for(let b of [...bodies.values()])if(ck(...flat(read(b).p))===k)stow(b,k)
+ }
+ function stow(b,k){
+  if(me.ride?.b===b)return
+  if(!b.mob){record(k).b.push(frozen(b));touch(k)}
+  remove(b)
  }
  const flat=p=>[p[0],p[2]]
  let lastChunk=''
@@ -96,7 +139,7 @@ function sandbox(R,options={}){
   if(!chunks.has(k))openChunk(k)
   for(let j of want)if(!chunks.has(j)){openChunk(j);if(!all)break}
   // Things that rolled beyond the loaded ground go back to storage.
-  for(let b of [...bodies.values()]){let j=ck(...flat(read(b).p));if(!chunks.has(j)){record(j).b.push(packBody(b));remove(b);touch(j)}}
+  for(let b of [...bodies.values()]){let j=ck(...flat(read(b).p));if(!chunks.has(j))stow(b,j)}
   if(max(abs(me.p[0]-o[0]),abs(me.p[2]-o[2]))>1100)rebase()
  }
  // Keep the numbers the physics works with small, however far the player goes.
@@ -113,7 +156,7 @@ function sandbox(R,options={}){
   disembody(b);record(k).gone.push(id);touch(k)
   if(c)c.wild=c.wild.filter(x=>x!==b)
   let n=unpackBody(packBody(b))
-  n.id=0;n.from=[k,id]
+  n.id=0;n.from=[k,id];b.now=n
   return place(n)
  }
 
@@ -124,15 +167,17 @@ function sandbox(R,options={}){
  walker.enableAutostep(.4,.15,true);walker.enableSnapToGround(.35);walker.setMaxSlopeClimbAngle(52*rad);walker.setMinSlopeSlideAngle(60*rad)
  walker.setApplyImpulsesToDynamicBodies(true);walker.setCharacterMass(60)
  const putMe=()=>{let t=inScene(me.p);body.setTranslation({x:t.x,y:t.y+.87,z:t.z},true)}
- const eye=()=>[me.p[0],me.p[1]+EYE,me.p[2]]
+ const eye=()=>me.ride?rideEye():[me.p[0],me.p[1]+EYE,me.p[2]]
+ const gravity=y=>9.81*(1-clip((y-450)/750,0,1)),air=y=>3.2*exp(-max(0,y)/260)
  const forward=(yaw=me.yaw,pitch=me.pitch)=>[sin(yaw)*cos(pitch),sin(pitch),-cos(yaw)*cos(pitch)]
  function walk(dt,input){
   let x=(input.right||0)-(input.left||0),z=(input.up||0)-(input.down||0),k=hypot(x,z)
   if(k>1){x/=k;z/=k}
-  let load=hand.b?clip(1-(hand.b.mass-8)/160,.45,1):1,wet=me.p[1]<-.75,v=(input.run?7.2:4.6)*load*(wet?.55:1)
+  let load=hand.b?clip(1-(hand.b.mass-8)/160,.45,1):1,wet=me.p[1]<-.75&&land.height(me.p[0],me.p[2])<0,v=(input.run?7.2:4.6)*load*(wet?.55:1)
   let dx=(sin(me.yaw)*z+cos(me.yaw)*x)*v*dt,dz=(-cos(me.yaw)*z+sin(me.yaw)*x)*v*dt
   if(wet){me.vy+=((-1.05-me.p[1])*9-me.vy*3)*dt;if(input.jump)me.vy=2.4}
-  else{me.vy-=20*dt;if(me.ground&&input.jump){me.vy=6.6;me.ground=false;on('jump')}}
+  else if(rules.creative&&input.jump){me.vy=min(9,me.vy+40*dt);me.ground=false}
+  else{me.vy-=20*gravity(me.p[1])/9.81*dt;if(me.ground&&input.jump){me.vy=6.6;me.ground=false;on('jump')}}
   me.vy=max(me.vy,-40)
   walker.computeColliderMovement(capsule,{x:dx,y:me.vy*dt,z:dz})
   let m=walker.computedMovement(),was=me.ground;me.ground=walker.computedGrounded()
@@ -141,6 +186,7 @@ function sandbox(R,options={}){
   me.p=[me.p[0]+m.x,me.p[1]+m.y,me.p[2]+m.z]
   let g=land.height(me.p[0],me.p[2])
   if(me.p[1]<g-.4){me.p[1]=g+.05;me.vy=0}
+  if(me.vy>0&&gravity(me.p[1])<2)me.vy*=exp(-dt*.4)
   me.speed=hypot(m.x,m.z)/dt;me.wet=wet;putMe()
  }
 
@@ -152,18 +198,18 @@ function sandbox(R,options={}){
   let t=hit.timeOfImpact??hit.toi,own=owner.get(hit.collider.handle)
   return {t,p:add(from,mul(dir,t)),n:[hit.normal.x,hit.normal.y,hit.normal.z],b:own?.[0]||null,i:own?own[1]:-1}
  }
- const toLocal=(b,p)=>qRot(qInv(b.q),sub(p,b.p))
+ const toLocal=(k,p)=>qRot(qInv(k.q),sub(p,k.p))
  function target(dir=forward()){
   let far=REACH+(hand.stats?min(1,hand.stats.reach*.6):0),h=cast(eye(),dir,far)
   if(!h||!h.b)return h
-  read(h.b)
-  h.view=qRot(qInv(h.b.q),dir);h.local=toLocal(h.b,h.p);h.piece=h.b.pieces[h.i]
+  read(h.b);let k=h.at=poseOf(h.b,h.i)
+  h.view=qRot(qInv(k.q),dir);h.local=toLocal(k,h.p);h.piece=h.b.pieces[h.i]
   return h
  }
  // Where a blow would go through, and how much is left to do.
  function plan(h){
   let q=h?.piece
-  if(!q||q.m===LEAF)return null
+  if(!q||q.m===LEAF||isDev(q.m))return null
   let kept=q.at&&q.at.mode===mode.cut&&norm(sub(q.at.p,h.local))<.22
   let plane=kept?q.at:cutPlane(h.b,h.i,h.local,h.view,mode.cut)
   return plane&&{plane,need:cutNeed(q.m,plane),got:kept?q.d||0:0,kept}
@@ -172,16 +218,16 @@ function sandbox(R,options={}){
  // ---- hands
  function hold(b,grip){
   hand.b=b;hand.grip=grip;hand.stats=toolStats(b,grip);mode.join=false;mode.turn=qId;swing=null
-  let kinds=new Set(b.pieces.map(q=>q.m));on('grab',{b,axe:kinds.has(0)&&(kinds.has(1)||kinds.has(2)||kinds.has(4))&&hand.stats.lever>.2})
+  let kinds=new Set(b.pieces.map(q=>q.m));kinds.forEach(m=>found.add(m));on('grab',{b,axe:kinds.has(0)&&(kinds.has(1)||kinds.has(2)||kinds.has(4))&&hand.stats.lever>.2})
  }
  function grab(dir){
-  if(hand.b)return
+  if(hand.b||me.ride)return
   let h=target(dir)
   if(!h?.b)return say('近づいて、物に照準を合わせてください')
   if(h.b.fixed)return say(h.b.pieces.length>1&&h.b.pieces.some(q=>q.m===LEAF)?'根が張っています。先に切ってください':'地面に固定されています。「切り離す」で外せます')
   if(h.b.mass>LIFT)return say('重すぎます（'+round(h.b.mass)+' kg）。割って小さくしましょう')
-  let b=wake(h.b);read(b);let grip=toLocal(b,h.p)
-  remove(b);grip=mul(grip,.97);hold(b,grip)
+  let b=recenter(lift(h.b)),grip=toLocal(b,h.p);b.mob=null
+  grip=mul(grip,.97);hold(b,grip)
   return true
  }
  const say=t=>{on('say',t)}
@@ -195,22 +241,30 @@ function sandbox(R,options={}){
    let q=qMul(qAxis(Y,-me.yaw),mode.turn),e=spanOf(hand.b.pieces.flatMap(x=>x.f),qRot(qInv(q),Y)),g=cast(add(d,[0,.2,0]),[0,-1,0],6)
    return {free:true,p:[d[0],(g?g.p[1]:me.p[1])-e[0]+.03,d[2]],q,low}
   }
-  let n=h.b?h.n:h.n[1]>.75?Y:h.n,frame=h.b&&!h.b.wild?h.b.q:h.b?h.b.q:qAxis(Y,-me.yaw),q=qMul(frame,mode.turn),point=h.p
+  let n=h.b?h.n:h.n[1]>.75?Y:h.n,frame=h.b?h.at.q:qAxis(Y,-me.yaw),lone=hand.b.pieces.length===1&&isDev(hand.b.pieces[0].m)?hand.b.pieces[0]:null,point=h.p
+  if(lone)frame=qMul(deviceFrame(lone.m,n,frame),qInv(lone.o||qId))
+  let q=qMul(frame,mode.turn)
   if(mode.snap&&h.b)point=snap(h)
   let back=qInv(q),all=hand.b.pieces.flatMap(x=>x.f),e=spanOf(all,qRot(back,n)),t1=perp(n),t2=cross(n,t1),sink=.012
   let c1=spanOf(all,qRot(back,t1)),c2=spanOf(all,qRot(back,t2)),off=add(mul(t1,-(c1[0]+c1[1])/2),mul(t2,-(c2[0]+c2[1])/2))
   return {h,point,n,p:add(add(point,off),mul(n,-e[0]-sink)),q}
  }
+ // Machine parts sit with their base (or, for turning parts and rockets, their fixed end) on the surface, facing the way the player looks.
+ function deviceFrame(m,n,base){
+  let y=hasHinge(m)||m===ROCKET?mul(n,-1):n,f=forward(),best=null,top=-Infinity
+  for(let a of [X,Y,Z])for(let s of [1,-1]){let v=qRot(base,mul(a,s));v=sub(v,mul(y,dot(v,y)));if(norm(v)<.5)continue;v=unit(v);let k=dot(v,f)+v[1]*.01;if(k>top){top=k;best=v}}
+  let z=mul(best,-1);return qBasis(cross(y,z),y,z)
+ }
  // Pull towards the middle line of the face under the crosshair.
  function snap(h){
-  let n=qRot(qInv(h.b.q),h.n),face=null,top=.9
+  let n=qRot(qInv(h.at.q),h.n),face=null,top=.9
   for(let f of h.piece.f){let m=faceOut(f.p),k=dot(m,n);if(k>top&&abs(dot(n,sub(f.p[0],h.local)))<.02){top=k;face=f.p}}
   if(!face)return h.p
   let c=mean(face),e1=unit(face.reduce((a,p,i)=>{let d=sub(face[(i+1)%face.length],p);return norm(d)>norm(a)?d:a},O)),e2=cross(n,e1),d=sub(h.local,c)
   let half=max(...face.map(p=>abs(dot(sub(p,c),e2)))),long=max(...face.map(p=>abs(dot(sub(p,c),e1)))),a=dot(d,e1),b=dot(d,e2)
   if(abs(b)<max(half*.5,.03))b=0
   if(abs(a)<max(long*.14,.03))a=0
-  return add(h.b.p,qRot(h.b.q,add(c,add(mul(e1,a),mul(e2,b)))))
+  return add(h.at.p,qRot(h.at.q,add(c,add(mul(e1,a),mul(e2,b)))))
  }
  function join(){
   let s=pose();if(!s)return
@@ -220,12 +274,12 @@ function sandbox(R,options={}){
   release()
   let made
   if(s.h.b){
-   let raw=s.h.b,b=wake(raw);read(b);before.push(snapshot(b));remove(b)
+   let b=lift(s.h.b);before.push(snapshot(b))
    made=joinBodies(b,s.h.i,held,s.p,s.q,s.point)
   }else{
    let local=qRot(qInv(s.q),sub(s.point,s.p)),best=0,far=Infinity
    held.pieces.forEach((q,i)=>{let d=norm(sub(q.c,local));if(d<far){far=d;best=i}})
-   held.p=s.p;held.q=s.q;held.pieces[best].r=1;held.pieces[best].root=local;held.id=0
+   held.p=s.p;held.q=s.q;held.pieces[best].r=1;held.pieces[best].root=local;held.id=0;held.pieces[best].gr=0
    made=recenter(held)
   }
   place(made);remember({before,after:[made.id],...keep})
@@ -236,6 +290,7 @@ function sandbox(R,options={}){
   if(!hand.b)return
   let b=hand.b,s=pose(),dir=forward()
   release()
+  if(b.pieces.length===1&&throwIt)b.thrown=time
   if(throwIt){
    let q=qMul(qAxis(Y,-me.yaw),qId),v=min(15,sqrt(2*150/(b.mass+1.2)))
    b.p=add(eye(),mul(dir,.75+min(1,longAxis(b.pieces[0].f).size*.5)));b.q=q;place(b,add(mul(dir,v),[0,1.2,0]));on('throw')
@@ -246,8 +301,7 @@ function sandbox(R,options={}){
   if(!h?.b)return say('切り離す部品に照準を合わせてください')
   if(h.b.pieces.length<2&&!h.b.pieces[0].r)return say('この物は1つの部品です')
   if(h.b.wild&&h.b.fixed)return say('生えている木は、打って切ってください')
-  let b=wake(h.b);read(b);let before=[snapshot(b)]
-  remove(b)
+  let b=lift(h.b),before=[snapshot(b)]
   let parts=detachPiece(b,h.i).map(x=>place(x))
   remember({before,after:parts.map(x=>x.id)});on('detach',{p:h.p})
  }
@@ -263,15 +317,44 @@ function sandbox(R,options={}){
   if(!hand.b||swing||mode.join)return
   swing={t:0,time:hand.stats.time,hit:false};on('swing')
  }
+ // Pulls one piece off a construct; what is left of a machine keeps its will only while it is whole.
+ function knock(b,i,push=O){
+  let before=b.mob,list=detachPiece(b,i).map(x=>{
+   let has=m=>x.pieces.some(q=>q.m===m)
+   if(before&&(before==='drone'?has(CORE)&&has(GUN):has(ROBOT)&&x.pieces.length>1))x.mob=before
+   return place(x,add(b.speed||O,x.mob?O:push))
+  })
+  return list
+ }
  function land_(){
   let h=target()
-  if(!h){return}
+  if(!h)return
   if(!h.b)return on('thud',{p:h.p,n:h.n,m:-1})
-  let tool=hand.stats,q=h.piece
+  let tool=hand.stats,q=h.piece,edge=hand.b.pieces[tool.piece],dir=forward(),hot=q.T||0
   if(q.m===LEAF){
-   let b=wake(h.b);read(b);let before=[snapshot(b)];remove(b)
+   let b=lift(h.b),before=[snapshot(b)]
    let parts=components(b,new Set([h.i])).map(x=>place(x))
    remember({before,after:parts.map(x=>x.id)});return on('leaf',{p:h.p})
+  }
+  let hard=m=>matterList[m].hard>=.6&&!isDev(m),sparky=m=>m===3||m===4
+  if((sparky(q.m)&&hard(edge.m))||(sparky(edge.m)&&hard(q.m)))sparks(h.p)
+  if(edge.m===RESIN&&q.m!==RESIN){
+   if(q.m!==4)return say('樹脂は鉄に塗ると、錆を防げます')
+   let b=h.b.wild?wake(h.b):h.b;b.pieces[h.i].co=1;b.rev=(b.rev||0)+1;release();on('coat',{p:h.p});return say('樹脂を塗りました。もう錆びません')
+  }
+  if(edge.m===8&&q.m===ROCKET){let k=hand.b.mass*22;q.e=min(devFull[ROCKET]*3,(q.e||0)+k);release();on('coat',{p:h.p});return say('轟石を補給しました（燃料 '+round(q.e)+' 秒分）')}
+  if((edge.m===8||q.m===8)&&tool.E>40&&hard(edge.m===8?q.m:edge.m)){let own=edge.m===8;if(own){let m=hand.b.mass;release();return explode(h.p,m)}}
+  if(q.m===4&&hot>650){
+   // Forging: glowing iron is flattened along the blow instead of being cut.
+   let b=wake(h.b);read(b);q=b.pieces[h.i];let l=mul(qRot(qInv(poseOf(b,h.i).q),h.n),-1),a=[X,Y,Z].map(v=>qRot(q.o||qId,v)).reduce((m,v)=>abs(dot(v,l))>abs(dot(m,l))?v:m),u=perp(a),e=spanOf(q.f,a),k=clip(1-tool.power*bite(tool,2)/520,.72,.97)
+   if((e[1]-e[0])*k<.012)return say('これ以上は薄くできません')
+   scalePiece(q,[a,u,cross(a,u)],[k,1/sqrt(k),1/sqrt(k)]);renew(b);on('forge',{p:h.p,m:4});return
+  }
+  if(isDev(q.m)){
+   on('hit',{p:h.p,n:h.n,m:4});q.d=(q.d||0)+tool.power
+   if(q.d<60||h.b.pieces.length<2){if(!h.b.fixed)shove(h.b,dir);return}
+   let b=lift(h.b);b.pieces[h.i].d=0;knock(b,h.i,mul(dir,2.5));history=[];on('split',{p:h.p,m:4});if(b.mob)on('kill',{p:h.p,mob:b.mob})
+   return
   }
   let job=plan(h)
   if(!job){on('thud',{p:h.p,n:h.n,m:q.m});return say('これ以上は小さく割れません')}
@@ -280,62 +363,56 @@ function sandbox(R,options={}){
   on('hit',{p:h.p,n:h.n,m:q.m,weak:bite(tool,q.m)<.5,left:max(0,1-q.d/job.need)})
   wearTool(tool,q.m)
   if(q.d>=job.need){
-   let before=[snapshot(b)],v=b.rb.linvel();remove(b)
-   let parts=splitPiece(b,h.i,job.plane)
+   let tree=b.pieces.some(y=>y.m===LEAF)&&b.fixed,k=poseOf(b,h.i),n=qRot(k.q,job.plane.n);b=lift(b)
+   let before=[snapshot(b)],parts=splitPiece(b,h.i,b.pieces[h.i].at)
    if(!parts){place(b);return}
-   let n=qRot(b.q,job.plane.n),dir=forward(),centre=h.p
    for(let x of parts){
-    place(x,[v.x,v.y,v.z])
+    if(b.mob&&x.pieces.length===1&&slimeAlive(solidify(x)))x.mob=b.mob
+    place(x,b.speed)
     if(!x.fixed){
-     let side=Math.sign(dot(sub(x.p,centre),n))||1,tall=x.mass>25,k=x.mass*(tall?.35:.8)
+     let side=Math.sign(dot(sub(x.p,h.p),n))||1,tall=x.mass>25&&tree,k=x.mass*(tall?.35:.8)
      let push=add(mul(n,side*k*(tall?.3:1)),[dir[0]*k,0,dir[2]*k])
      x.rb.applyImpulse({x:push[0],y:push[1],z:push[2]},true)
      if(tall)x.rb.applyTorqueImpulse({x:dir[2]*x.mass*.8,y:0,z:-dir[0]*x.mass*.8},true)
     }
    }
-   remember({before,after:parts.map(x=>x.id)});on('split',{p:h.p,m:q.m,tree:b.pieces.some(y=>y.m===LEAF)&&b.fixed})
-  }else if(!b.fixed)b.rb.applyImpulse({x:forward()[0]*min(3,b.mass*.2),y:0,z:forward()[2]*min(3,b.mass*.2)},true)
+   remember({before,after:parts.map(x=>x.id)});on('split',{p:h.p,m:q.m,tree})
+   if(isSlime(q.m)&&!parts.some(x=>x.mob))on('kill',{p:h.p,mob:'slime'})
+  }else if(b.live)shove(b,dir)
  }
+ const solidify=x=>x.pieces[0]
+ const shove=(b,dir)=>{let k=min(b.mob?b.mass*2.4:3,b.mass*(b.mob?2.4:.2));b.rb.applyImpulse({x:dir[0]*k,y:b.mob?k*.5:0,z:dir[2]*k},true)}
  function wearTool(tool,m){
   let q=hand.b.pieces[tool.piece]
   q.w=(q.w||0)+tool.E*matterList[m].hard*(1+max(0,tool.sharp-1.6)*2)/max(.3,matterList[q.m].hard)
   if(q.w<wearLimit(q))return
   let b=hand.b,rest_=components(b,new Set([tool.piece]))
   on('worn',{m:q.m});history=[]
+  if(isDev(q.m)){q.w=0;return}
   if(!rest_.length)return void release()
   let main=rest_.sort((a,c)=>c.mass-a.mass)[0];release();main.id=0;hold(main,mul(longAxis(main.pieces[0].f).axis,-spanOf(main.pieces[0].f,longAxis(main.pieces[0].f).axis)[1]*.7))
  }
- // A hard landing opens the weakest joint of a dynamic body.
+ // A hard landing opens the weakest joint of a construct; a thrown thing knocks parts off machines.
  function shocks(){
   for(let b of [...bodies.values()]){
-   if(!b.rb||b.fixed||b.rb.isSleeping())continue
-   let l=b.rb.linvel(),v=[l.x,l.y,l.z],jolt=norm(sub(v,b.v));b.v=v
-   if(jolt<7.5||b.links.length<1||b.fresh>time)continue
-   let k=b.links.reduce((a,x,i)=>{let s=min(b.pieces[x.a].mass,b.pieces[x.b].mass);return s>a[1]?[i,s]:a},[-1,-1])[0]
-   if(b.pieces[b.links[k].b].m===LEAF||b.pieces[b.links[k].a].m===LEAF)continue
-   read(b);remove(b);b.links.splice(k,1)
-   for(let x of components(b)){x.fresh=time+.5;place(x,v)}
+   if(!b.rb||!b.live)continue
+   let k=b.isle[0]
+   if(k.rb.isSleeping()){k.v=O;continue}
+   let l=k.rb.linvel(),v=[l.x,l.y,l.z],jolt=norm(sub(v,k.v)),was=k.v;k.v=v
+   if(b.fresh>time||b.links.length<1||k.fixed)continue
+   if(b.mob==='drone'&&jolt>3.2){let c=lift(b),i=c.pieces.findIndex(q=>q.m===GUN);knock(c,i);on('kill',{p:c.p,mob:'drone'});continue}
+   if(b.mob||jolt<(me.ride?.b===b?11:8.5))continue
+   let w=b.links.reduce((a,x,i)=>{let s=min(b.pieces[x.a].mass,b.pieces[x.b].mass);return s>a[1]?[i,s]:a},[-1,-1])[0]
+   if(b.pieces[b.links[w].b].m===LEAF||b.pieces[b.links[w].a].m===LEAF)continue
+   if(me.ride?.b===b)hurt(jolt*1.6)
+   let c=lift(b);c.links.splice(w,1);if(me.ride?.b===b)leave()
+   for(let x of components(c)){x.fresh=time+.6;place(x,was===O?v:v)}
    history=[];on('snap',{p:b.p})
   }
  }
- function float(dt){
-  for(let b of bodies.values()){
-   if(!b.rb||b.fixed||b.rb.isSleeping())continue
-   let t=b.rb.translation()
-   if(t.y>3)continue
-   let q=b.rb.rotation(),r=[q.x,q.y,q.z,q.w],wet=0
-   for(let x of b.pieces){
-    let c=qRot(r,x.c),size=max(.05,x.V**(1/3)),y=c[1]+t.y,deep=clip(.5-y/size,0,1)
-    if(!deep||land.height(c[0]+t.x+o[0],c[2]+t.z+o[2])>0)continue
-    let f=1000*9.81*x.V*deep*dt;wet+=deep*x.V
-    b.rb.applyImpulseAtPoint({x:0,y:x.m===LEAF?f*.02:f,z:0},{x:c[0]+t.x,y,z:c[2]+t.z},false)
-   }
-   if(wet){let k=exp(-dt*1.8),v=b.rb.linvel(),w=b.rb.angvel();b.rb.setLinvel({x:v.x*k,y:v.y*k,z:v.z*k},false);b.rb.setAngvel({x:w.x*k,y:w.y*k,z:w.z*k},false)}
-  }
- }
-
  // ---- one step back
- const snapshot=b=>({s:packBody(b),from:b.from,d:b.pieces.map(q=>[q.d||0,q.at])})
+ const recenterCopy=b=>recenter({...b,pieces:b.pieces.map(q=>({...q})),links:b.links.map(l=>({...l}))})
+ const snapshot=b=>({s:packBody(recenterCopy(b)),from:b.from,d:b.pieces.map(q=>[q.d||0,q.at])})
  function remember(e){history.push(e);if(history.length>HISTORY)history.shift()}
  function undo(){
   let e=history[history.length-1]
@@ -352,20 +429,26 @@ function sandbox(R,options={}){
  }
 
  // ---- blueprints: rebuilt from loose material lying near by
+ function spawn(m,kind='block'){
+  if(hand.b)return say('先に、手に持っている物を置いてください')
+  let f={block:()=>block(.32,.32,.32),plate:()=>block(1.6,.08,.7),beam:()=>block(.14,1.8,.14),wheel:()=>prism(16,.36,.36,.16),wing:()=>block(3,.05,.8),big:()=>block(.9,.9,.9)}[kind]
+  let q=isDev(m)?makeDevice(m):{m,f:f()};hold(makeBody([q],[],[0,0,0],qId),O);on('built');return hand.b
+ }
  function register(name){
   if(!hand.b)return say('登録したい物を手に持ってください')
   if(book.length>=24)return say('設計図は24枚までです')
-  let s=packBody(hand.b);book.push({name:name||'設計図 '+(book.length+1),s,need:recipe(hand.b),mass:hand.b.mass,parts:hand.b.pieces.length,grip:hand.grip.map(milli)})
+  let s=packBody(hand.b);for(let q of s.s)for(let k of ['T','fu'])delete q[k];book.push({name:name||'設計図 '+(book.length+1),s,need:recipe(hand.b),mass:hand.b.mass,parts:hand.b.pieces.length,grip:hand.grip.map(milli)})
   on('book');return book[book.length-1]
  }
  // Only plain, single-piece things are used up, so nothing the player built is taken apart.
  function supplies(){
   let near=[]
-  for(let b of bodies.values())if(!b.fixed&&b.pieces.length===1&&norm(sub(read(b).p,me.p))<9)near.push(b)
+  for(let b of bodies.values())if(!b.fixed&&b.pieces.length===1&&norm(sub(read(b).p,me.p))<9&&!b.mob)near.push(b)
   for(let c of chunks.values())for(let b of c.wild)if(!b.fixed&&b.pieces.length===1&&norm(sub(b.p,me.p))<9)near.push(b)
   return near
  }
- function stock(){let r={};for(let b of supplies())r[b.pieces[0].m]=(r[b.pieces[0].m]||0)+b.pieces[0].V;return r}
+ function stock(){let r={};if(rules.creative){matterList.forEach((x,m)=>r[m]=1e6);return r}
+  for(let b of supplies())r[b.pieces[0].m]=(r[b.pieces[0].m]||0)+b.pieces[0].V;return r}
  // Cuts a one-piece body down to the given volume, keeping its shape on one side.
  function trim(b,V){
   let f=b.pieces[0].f,n=longAxis(f).axis,[lo,hi]=spanOf(f,n),best=f
@@ -375,15 +458,15 @@ function sandbox(R,options={}){
  function build(i){
   let plan_=book[i],have=stock()
   if(hand.b)return say('先に、手に持っている物を置いてください')
-  for(let m in plan_.need)if((have[m]||0)<plan_.need[m]*.999)return say('近くの'+matterList[m].name+'が足りません')
+  for(let m in plan_.need)if((have[m]||0)<plan_.need[m]*.995)return say('近くの'+matterList[m].name+'が足りません')
   let pool=supplies().sort((a,b)=>a.mass-b.mass)
-  for(let m in plan_.need){
+  if(!rules.creative)for(let m in plan_.need){
    let left=plan_.need[m]
    for(let b of pool.filter(b=>b.pieces[0].m==m)){
     if(left<=1e-9)break
     let V=b.pieces[0].V,used=min(V,left);left-=used
-    let live=wake(b);read(live);remove(live)
-    if(V-used>4e-5){place(trim(live,V-used))}
+    let live=lift(b)
+    if(V-used>4e-5&&!isDev(+m)){place(trim(live,V-used))}
    }
   }
   history=[]
@@ -394,32 +477,81 @@ function sandbox(R,options={}){
  }
 
  // ---- time
+ const life=nature({R,world,land,me,hand,bodies,chunks,rules,on,say,place,remove,lift,wake,renew,read,spotOf,poseOf,release,eye,forward,knock,detachAll:detachPiece,air,gravity,ck,forget:()=>{history=[]},now:()=>time,clock:()=>clock,record,origin:()=>o})
+ const gear=machines({R,world,land,me,bodies,rules,on,say,read,poseOf,spotOf,air,gravity,now:()=>time,daylight:()=>daylight(),origin:()=>o,warmth:()=>land.warmth(me.p[0],me.p[2])})
+ const {explode,sparks,hurt}=life
+ const daylight=()=>clip(sin((clock/900)*PI*2)*1.6+.55,0,1)
+ // Seat, camera behind it, and getting on and off.
+ function sit(h=target()){
+  if(!h?.b||h.piece.m!==SEAT||hand.b)return
+  let b=wake(h.b);me.ride={b,id:b.id,i:h.b===b?h.i:h.i};capsule.setEnabled(false);mode.join=false
+  let f=rideDir();me.yaw=Math.atan2(f[0],-f[2]);me.pitch=-.18;on('sit')
+  return true
+ }
+ function rideDir(){let r=me.ride,q=r.b.pieces[r.i],k=poseOf(r.b,r.i);return qRot(k.q,qRot(q.o||qId,[0,0,-1]))}
+ function rideSize(){let r=me.ride;if(r.size&&r.of===r.b)return r.size;let m=2;for(let q of r.b.pieces)m=max(m,norm(sub(q.c,r.b.pieces[r.i].c))+longAxis(q.f).size*.5);r.of=r.b;return r.size=m}
+ function rideEye(){let r=me.ride,s=spotOf(r.b,r.i),d=2.6+rideSize()*1.25,f=forward(),e=add(add(s,mul(f,-d)),[0,.8+rideSize()*.22,0]);e[1]=max(e[1],land.height(e[0],e[2])+.4);return e}
+ function leave(){
+  if(!me.ride)return
+  let {b,i}=me.ride,s=b.rb?spotOf(b,i):b.p,f=forward(),side=[cos(me.yaw),0,sin(me.yaw)];me.ride=null
+  me.p=add(s,mul(side,1.5));me.p[1]=max(me.p[1]+.2,land.height(me.p[0],me.p[2])+.05);me.vy=0;capsule.setEnabled(true);putMe();gear.ctl.f=gear.ctl.s=gear.ctl.u=0;on('sit')
+ }
+ // Sets an overturned vehicle back on its feet.
+ function upright(){
+  let b=me.ride?.b;if(!b)return
+  let f=rideDir(),yaw=Math.atan2(f[0],-f[2]),c=lift(b),q=c.pieces[me.ride.i],want=qMul(qAxis(Y,-yaw),qInv(q.o||qId)),low=Infinity
+  for(let x of c.pieces)low=min(low,spanOf(x.f,qRot(qInv(want),Y))[0])
+  c.q=want;c.p=[c.p[0],max(land.height(c.p[0],c.p[2]),c.p[1]+low-.2)-low+.25,c.p[2]];place(c);me.ride.b=c
+ }
+ function setting(h=target()){
+  if(!h?.b||!isDev(h.piece.m))return
+  let b=wake(h.b),q=b.pieces[h.i],list=devModes[q.m];if(!list)return
+  if(q.m===SWITCH)q.on=q.on?0:1;else q.mo=((q.mo||0)+1)%list.length
+  b.rev=(b.rev||0)+1;on('switch');say(matterList[q.m].name+'：'+modeName(q));return true
+ }
+ function eat(){
+  let b=hand.b,v=b&&life.food(b);if(!v)return
+  release();me.hp=min(100,me.hp+v.hp);on('eat');say(v.text);return true
+ }
+ function respawn(){
+  if(me.ride)leave()
+  if(hand.b)put();me.p=[0,land.height(0,0)+.1,0];me.hp=100;me.vy=0;mode.join=false;stream(true);putMe();on('respawn')
+ }
  function tick(dt,input){
-  walk(dt,input);float(dt);world.step();shocks()
+  let g=gravity(me.p[1]);if(world.gravity.y!==-g)world.gravity={x:0,y:-g,z:0}
+  if(me.ride){
+   let c=gear.ctl;c.f=(input.up||0)-(input.down||0);c.s=(input.right||0)-(input.left||0);c.u=input.jump?1:0;c.b=me.ride.b;c.i=me.ride.i
+   let s=spotOf(me.ride.b,me.ride.i);me.p=[s[0],s[1]-.4,s[2]];putMe()
+  }else{gear.ctl.b=null;walk(dt,input)}
+  gear.tick(dt);life.tick(dt);world.step(quiet,hooks);shocks()
+  if(me.ride){let b=me.ride.b;if(!b.rb){let n=bodies.get(b.id);if(n&&n.pieces[me.ride.i]?.m===SEAT)me.ride.b=n;else leave()}}
+  if(me.ride){read(me.ride.b);let l=me.ride.b.rb.linvel();me.speed=hypot(l.x,l.y,l.z)}
  }
  function step(dt,input={}){
-  stream();time+=dt;rest=min(rest+dt,.05)
-  while(rest>=1/60){tick(1/60,input);rest-=1/60;if(input.jump)input={...input,jump:0}}
+  stream();time+=dt;clock+=dt;rest=min(rest+dt,.05)
+  while(rest>=1/60){tick(1/60,input);rest-=1/60;if(input.jump&&!me.ride&&!rules.creative)input={...input,jump:0}}
   if(swing){
    swing.t+=dt
    if(!swing.hit&&swing.t>=swing.time*.5){swing.hit=true;land_()}
-   if(swing&&swing.t>=swing.time){swing=null}
+   if(swing&&swing.t>=swing.time)swing=null
   }
-  for(let b of bodies.values())if(b.rb&&!b.rb.isSleeping())read(b)
-  aim=target()
+  for(let b of bodies.values())if(b.rb&&b.isle.some(k=>!k.rb.isSleeping()))read(b)
+  if(me.hp<=0)respawn()
+  aim=me.ride?null:target()
  }
  // Everything that has to be written since the last save.
  function pack(){
   let now=new Map()
-  for(let b of bodies.values()){let k=ck(...flat(read(b).p));if(!now.has(k))now.set(k,[]);now.get(k).push(packBody(b))}
+  for(let b of bodies.values()){if(b.mob)continue;let k=ck(...flat(read(b).p));if(!now.has(k))now.set(k,[]);now.get(k).push(frozen(b))}
   let keys=new Set([...unsaved,...liveIn,...now.keys()]),out={}
   for(let k of keys){let r=records.get(k)||{gone:[],b:[]};out[k]={gone:r.gone,b:r.b.concat(now.get(k)||[])}}
   unsaved.clear();liveIn.clear();for(let k of now.keys())liveIn.add(k)
-  return {chunks:out,meta:{version:1,seed:land.seed,next:nextId,p:me.p.map(milli),yaw:me.yaw,pitch:me.pitch,hand:hand.b?{s:packBody(hand.b),grip:hand.grip}:null,book,done}}
+  if(me.ride){let s=me.p;s[1]=max(s[1],land.height(s[0],s[2]))}
+  return {chunks:out,meta:{version:1,seed:land.seed,next:nextId,p:me.p.map(milli),hp:round(me.hp),clock:round(clock),found:[...found],creative:rules.creative,peace:rules.peace,yaw:me.yaw,pitch:me.pitch,hand:hand.b?{s:packBody(hand.b),grip:hand.grip}:null,book,done}}
  }
  stream(true);putMe();world.step()
  if(meta.hand)hold(unpackBody(meta.hand.s),meta.hand.grip)
  aim=target()
- return {land,me,hand,mode,book,done,bodies,chunks,dirty,origin:o,step,grab,put,join,detach,turn,strike,undo,register,build,stock,pose,target,plan,pack,scenery,eye,forward,ck,
-  aim:()=>aim,swing:()=>swing,history:()=>history.length,time:()=>time,physics:world,warp(p){me.p=p;me.vy=0;stream(true);putMe();world.step()}}
+ return {land,me,hand,mode,book,done,bodies,chunks,dirty,origin:o,step,grab,put,join,detach,turn,strike,undo,register,build,spawn,stock,sit,leave,upright,setting,eat,respawn,rules,found,gear,life,poseOf,spotOf,daylight,air,gravity,explode,hurt,place,lift,pose,target,plan,pack,scenery,eye,forward,ck,
+  aim:()=>aim,swing:()=>swing,history:()=>history.length,time:()=>time,physics:world,warp(p){if(me.ride)leave();me.p=p;me.vy=0;stream(true);putMe();world.step()}}
 }

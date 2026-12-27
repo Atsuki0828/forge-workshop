@@ -33,9 +33,10 @@ function terra(seed=1){
  // ---- objects. kind, attempts per chunk, chance in each biome
  const table=[
   ['tree',6,[.3,.05,.42,.85,.04]],['boulder',2,[.25,.35,.4,.3,.55]],['pebble',5,[.7,.4,.45,.6,.6]],['branch',4,[.45,.1,.3,.8,.05]],
-  ['hematite',1,[.28,.45,.3,.25,.7]],['pyrite',1,[.3,.3,.35,.25,.6]],['clay',3,[.8,.1,.2,.8,.1]],['sandstone',3,[0,.6,0,0,.05]],['boom',2,[0,.12,.03,0,.45]]
+  ['hematite',1,[.28,.45,.3,.25,.7]],['pyrite',1,[.3,.3,.35,.25,.6]],['clay',3,[.8,.1,.2,.8,.1]],['sandstone',3,[0,.6,0,0,.05]],['boom',2,[0,.12,.03,0,.45]],
+  ['hay',3,[.5,.3,.05,.25,.1]],['fruit',2,[.35,.03,.05,.5,0]],['resin',1,[.1,0,.3,.55,0]],['fumarole',1,[0,0,0,0,.6]]
  ]
- const starter=[['branch',2.2,-6],['branch',-2.6,-8],['branch',4.4,-10.5],['pebble',.4,-5],['pebble',1.4,-7.4],['pebble',-1.2,-6.6],['pebble',3.4,-4.6],['tree',-5.5,-13],['tree',7.5,-15],['pyrite',-7.5,-6],['hematite',9.5,-6.5],['boulder',-10,-11]]
+ const starter=[['branch',2.2,-6],['branch',-2.6,-8],['branch',4.4,-10.5],['pebble',.4,-5],['pebble',1.4,-7.4],['pebble',-1.2,-6.6],['pebble',3.4,-4.6],['tree',-5.5,-13],['tree',7.5,-15],['pyrite',-7.5,-6],['hematite',9.5,-6.5],['boulder',-10,-11],['hay',5.6,-4.4],['hay',-4.4,-4.2],['hay',-9.2,-8],['fruit',-3.4,-11],['hematite',11.2,-9.4],['boulder',6.2,-11.5]]
  function objects(cx,cz){
   let list=[]
   table.forEach(([kind,tries,odds],t)=>{
@@ -50,7 +51,59 @@ function terra(seed=1){
   starter.forEach(([kind,x,z],i)=>{
    if(floor(x/CHUNK)===cx&&floor(z/CHUNK)===cz)list.push({id:200+i,kind,x,z,h:height(x,z),seed:900+i*13,b:0})
   })
+  let mark=landmark(cx,cz)
+  if(mark)list.push(...site(mark))
   return list
+ }
+ // ---- places worth finding
+ const known={'1,-2':'wreck','3,-3':'ruin','-4,-3':'factory','2,5':'sky','0,0':'space'}
+ const siteNames={wreck:'廃材置き場',ruin:'古代遺跡',factory:'ドローン工場',sky:'空中遺跡',space:'宇宙遺跡'}
+ function landmark(cx,cz){
+  let kind=known[cx+','+cz],r=k=>wildRandom(cx*31+k,cz*29-k,401+s0*101)
+  if(!kind){
+   if(max(abs(cx),abs(cz))<4||r(1)>.03)return null
+   let p=r(2);kind=p<.35?'ruin':p<.55?'factory':p<.78?'sky':'wreck'
+  }
+  let x=(cx+.5)*CHUNK,z=(cz+.5)*CHUNK
+  if(kind==='space'){x=60;z=0}
+  let h=max(height(x,z),.4)
+  return {kind,name:siteNames[kind],cx,cz,x,z,h:kind==='sky'?h+95+r(3)*35:kind==='space'?1500:h,ground:h,seed:floor(r(4)*1e6)}
+ }
+ const places=new Map()
+ function landmarks(x,z,R=16){
+  let cx=floor(x/CHUNK),cz=floor(z/CHUNK),key=[cx,cz].join()
+  if(!places.has(key)){
+   places.clear();let out=[];for(let i=-R;i<=R;i++)for(let j=-R;j<=R;j++){let m=landmark(cx+i,cz+j);if(m)out.push(m)}places.set(key,out)
+  }
+  return places.get(key)
+ }
+ function site(m){
+  let r=k=>wildRandom(m.seed,k,83),out=[{id:220,kind:m.kind,x:m.x,z:m.z,h:m.h,seed:m.seed,b:0}],n=0
+  let loot=(d,x,z,y)=>out.push({id:230+n++,kind:'dev',m:d,x:m.x+x,z:m.z+z,h:y??max(height(m.x+x,m.z+z),.4),seed:n*7+m.seed,b:0})
+  if(m.kind==='wreck'){loot(SEAT,0,-1);loot(ENGINE,1.6,.4);loot(BEARING,-1.2,.8);loot(BEARING,-1.6,.2);if(r(9)<.5)loot(MOTOR,.4,1.8)}
+  if(m.kind==='ruin'){for(let [d,p] of [[SOLAR,.9],[BATTERY,1],[MOTOR,1],[MOTOR,.6],[SWITCH,.8],[LAMP,.9],[SEAT,.7],[GATE,.6],[ENGINE,.5]])if(r(20+n)<p)loot(d,(n%3-1)*1.5,(floor(n/3)-1)*1.5)}
+  if(m.kind==='factory'){loot(BEARING,1.2,3.6);loot(BEARING,-1.2,3.6);loot(CORE,0,4.2)}
+  if(m.kind==='sky')for(let [d,x,z] of [[ROCKET,-1.5,0],[ROCKET,1.5,0],[SOLAR,0,2],[BATTERY,0,-2],[SEAT,2,2]])loot(d,x,z,m.h+1)
+  if(m.kind==='space')for(let [d,x,z] of [[ROCKET,-2,0],[ROCKET,2,0],[CORE,0,-2],[CORE,0,2],[SOLAR,-2,2],[LAMP,2,2]])loot(d,x,z,m.h+1)
+  return out
+ }
+ function structure(o){
+  let r=k=>wildRandom(o.seed,k,87),P=[],add_=(w,h,d,x,y,z,a=0,m=1)=>P.push({m,r:1,f:moveFaces(block(w,h,d,1),v=>add(rot(v,a),[x,y,z]))})
+  if(o.kind==='wreck'){for(let i=0;i<5;i++)add_(.5+r(i)*.9,.25+r(i+9)*.3,.4+r(i+5)*.5,cos(i*1.3)*2.6,.1,sin(i*1.3)*2.6,r(i+20)*3,i%2?0:4)}
+  if(o.kind==='ruin'||o.kind==='factory'){
+   let f=o.kind==='factory',m=f?10:1
+   add_(9,.6,9,0,-.15,0)
+   for(let i=0;i<4;i++){let x=i&1?3.7:-3.7,z=i&2?3.7:-3.7,h=f?3.4:1.6+r(i)*2.6;add_(.9,h,.9,x,.1+h/2,z,0,m)}
+   if(f){add_(8.4,.6,8.4,0,3.8,0,0,m);add_(2.4,2.2,2.4,0,1.2,-1,0,4);add_(.8,3,.8,2.4,5.4,2.4,0,m)}
+   else{add_(8.2,.6,.9,0,2.2+r(9)*.6,-3.7);add_(.9,1.1,4,-3.7,.6,0)}
+  }
+  if(o.kind==='sky'||o.kind==='space'){
+   let R=o.kind==='space'?9:6.5
+   P.push({m:1,r:1,f:moveFaces(prism(10,R*.25,R,4),v=>add(v,[0,-1.2,0]))})
+   for(let i=0;i<6;i++){let a=i*PI/3,h=1.4+r(i)*2;add_(.8,h,.8,cos(a)*R*.8,.8+h/2,sin(a)*R*.8,a,o.kind==='space'?11:1)}
+  }
+  for(let q of P)q.root=mean(q.f.map(x=>mean(x.p)))
+  return makeBody(P,[],[o.x,o.h,o.z],qId)
  }
  const {floor}=Math,proto=new Map()
  const lump=(k,cuts,lo)=>{let key=k+','+cuts;if(!proto.has(key))proto.set(key,lumpFaces(k*17+cuts,cuts,lo));return proto.get(key)}
@@ -69,6 +122,12 @@ function terra(seed=1){
   if(o.kind==='clay')return rock(5,.24+r(6)*.18,.5,.3)
   if(o.kind==='sandstone')return rock(6,.3+r(6)*.35,.8,.35)
   if(o.kind==='boom')return rock(8,.13+r(6)*.12,1.25,.3)
+  if(o.kind==='dev'){let q=makeDevice(o.m),e=spanOf(q.f,Y);return makeBody([q],[],[o.x,o.h-e[0]+.25,o.z],qAxis(Y,r(1)*6))}
+  if(siteNames[o.kind])return structure(o)
+  if(o.kind==='hay'){pieces.push({m:HAY,f:shape(lump(floor(r(2)*6),13,.74),[.24+r(3)*.1,.16,.24+r(5)*.1])});return makeBody(pieces,links,[o.x,y+.12,o.z],qAxis(Y,yaw))}
+  if(o.kind==='fruit')return rock(FRUIT,.065+r(6)*.02,1,0)
+  if(o.kind==='resin')return rock(RESIN,.07+r(6)*.03,.7,.1)
+  if(o.kind==='fumarole'){rock(1,.8+r(6)*.4,.45,.5);pieces[0].r=1;pieces[0].root=O;return makeBody(pieces,links,[o.x,y+.1,o.z],qAxis(Y,yaw))}
   if(o.kind==='branch'){
    let l=.85+r(6)*.45
    pieces.push({m:0,f:prism(6,.028+r(7)*.01,.022,l)})
@@ -101,5 +160,5 @@ function terra(seed=1){
   }
   return makeBody(pieces,links,[o.x,y,o.z],qAxis(Y,yaw))
  }
- return {seed,height,slope,climate,warmth,biome,biomeNames,objects,make}
+ return {seed,landmark,landmarks,height,slope,climate,warmth,biome,biomeNames,objects,make}
 }

@@ -2,11 +2,11 @@
 const fs=require('node:fs'),assert=require('node:assert/strict')
 const read=f=>fs.readFileSync(f,'utf8')
 new Function(read('vendor/rapier.min.js')).call(globalThis)
-const api=new Function(['core','wild','matter','terra','sandbox'].map(n=>read('src/'+n+'.js')).join('\n')+';return {sandbox,terra,toolStats,extent:spanOf,add,sub,mul,norm,qRot,packBody,LEAF,bodyMass}')()
+const api=new Function(['core','wild','matter','terra','nature','machines','sandbox'].map(n=>read('src/'+n+'.js')).join('\n')+';return {sandbox,terra,toolStats,extent:spanOf,add,sub,mul,norm,qRot,packBody,LEAF,bodyMass}')()
 const {sandbox,sub,norm,add,mul,qRot,LEAF}=api
 ;(async()=>{
  await RAPIER.init()
- let log=[],s=sandbox(RAPIER,{seed:7,event:(k,o)=>log.push([k,o])})
+ let log=[],s=sandbox(RAPIER,{seed:7,event:(k,o)=>log.push([k,o]),saved:{meta:{seed:7,peace:true}}})
  let run=(t,input={})=>{for(let i=0;i<t*60;i++)s.step(1/60,input)}
  let look=p=>{let d=sub(p,s.eye());s.me.yaw=Math.atan2(d[0],-d[2]);s.me.pitch=Math.atan2(d[1],Math.hypot(d[0],d[2]))}
  let near=(b,d=1.6)=>{let a=Math.atan2(s.me.p[0]-b.p[0],s.me.p[2]-b.p[2]),x=b.p[0]+Math.sin(a)*d,z=b.p[2]+Math.cos(a)*d;s.warp([x,s.land.height(x,z)+.05,z]);run(.2)}

@@ -11,8 +11,22 @@ const matterList=[
  {name:'粘土',rho:1700,hard:.12,tough:500,brittle:0,skin:[5,0xe0b096],core:[5,0xf2c6ac],burn:0,heat:.2},
  {name:'珪砂岩',rho:1900,hard:.45,tough:1300,brittle:.15,skin:[6,0xf4e2bc],core:[1,0xfff4d8],burn:0,heat:.25},
  {name:'葉',rho:6,hard:.05,tough:2,brittle:0,skin:[7,0xffffff],core:[7,0xffffff],burn:1,heat:.05},
- {name:'轟石',rho:2100,hard:.5,tough:1500,brittle:.35,skin:[8,0xffffff],core:[8,0xffffff],burn:.9,heat:.2}
+ {name:'轟石',rho:2100,hard:.5,tough:1500,brittle:.35,skin:[8,0xffffff],core:[8,0xffffff],burn:.9,heat:.2},
+ {name:'枯れ草',rho:26,hard:.03,tough:20,brittle:0,skin:[14,0xffe0a0],core:[14,0xffe0a0],burn:1,heat:.15},
+ {name:'レンガ',rho:1900,hard:.6,tough:2600,brittle:.1,skin:[10,0xffa088],core:[5,0xff9a7a],burn:0,heat:.2},
+ {name:'ガラス',rho:2400,hard:.7,tough:500,brittle:.4,skin:[15,0xbfeef0],core:[15,0xd8fbfb],burn:0,heat:.3},
+ {name:'樹脂',rho:900,hard:.1,tough:200,brittle:.1,skin:[15,0xe8952a],core:[15,0xffb347],burn:.8,heat:.1},
+ {name:'木の実',rho:700,hard:.1,tough:200,brittle:0,skin:[15,0xe0483c],core:[15,0xffe9b0],burn:0,heat:.4},
+ {name:'青スライム',rho:120,hard:.04,tough:900,brittle:0,skin:[13,0x5aa8ff],core:[13,0x9accff],burn:0,heat:.4},
+ {name:'赤スライム',rho:120,hard:.04,tough:900,brittle:0,skin:[13,0xff5a4a],core:[13,0xff9a8a],burn:0,heat:.4},
+ {name:'緑スライム',rho:120,hard:.04,tough:900,brittle:0,skin:[13,0x5fd05a],core:[13,0xa0f090],burn:0,heat:.4},
+ {name:'黄スライム',rho:120,hard:.04,tough:900,brittle:0,skin:[13,0xffd23c],core:[13,0xffe88a],burn:0,heat:.4},
+ ...[['ベアリング',3200],['熱エンジン',1100],['モーター',1500],['バッテリー',1700],['太陽電池',700],['スイッチ',1200],['トランジスタ',1200],['ランプ',700],['操縦席',160],['ロケットエンジン',330],['浮遊核',420],['ビーム砲',900],['ロボット核',420]].map(([name,rho])=>({name,rho,hard:.8,tough:0,brittle:0,skin:[15,0xffffff],core:[15,0xffffff],burn:0,heat:.8,dev:true}))
 ]
+const HAY=9,BRICK=10,GLASS=11,RESIN=12,FRUIT=13,BLUE=14,RED=15,GREEN=16,YELLOW=17,BEARING=18,ENGINE=19,MOTOR=20,BATTERY=21,SOLAR=22,SWITCH=23,GATE=24,LAMP=25,SEAT=26,ROCKET=27,CORE=28,GUN=29,ROBOT=30
+const isSlime=m=>m>=BLUE&&m<=YELLOW,isDev=m=>!!matterList[m].dev,hasHinge=m=>m===BEARING||m===ENGINE||m===MOTOR,conducts=m=>m===4||isDev(m)
+const slimeAlive=q=>isSlime(q.m)&&q.mass>8
+const ignition={0:300,7:230,8:250,9:180,12:260}
 const LEAF=7,MIN_CUT=.03,LIFT=100
 
 const qId=[0,0,0,1]
@@ -100,6 +114,19 @@ function longAxis(f){
  return {axis:v,size:s,long:s>1.45*max(size(u),size(w))}
 }
 
+// Machine parts: solid shapes along their own Y axis. The -Y face of a bearing, engine or motor turns.
+const devShape={18:()=>prism(12,.075,.075,.07),19:()=>prism(10,.16,.16,.3),20:()=>prism(12,.1,.1,.2),21:()=>block(.18,.24,.14),22:()=>block(.8,.05,.5),23:()=>block(.08,.14,.08),24:()=>block(.08,.12,.08),25:()=>prism(8,.06,.08,.12),26:()=>block(.52,.42,.52),27:()=>prism(10,.3,.18,.8),28:()=>prism(10,.24,.24,.22),29:()=>prism(8,.05,.07,.42),30:()=>block(.5,.7,.36)}
+const devFull={21:240,27:75}
+const makeDevice=m=>({m,f:devShape[m](),o:qId,mo:m===ROCKET?5:hasHinge(m)&&m!==BEARING?1:0,e:devFull[m]||0})
+const devAxis=q=>qRot(q.o||qId,Y)
+function movePiece(q,R,T){
+ let t=v=>add(qRot(R,v),T);q.f=moveFaces(q.f,t)
+ if(q.c)q.c=t(q.c)
+ if(q.root)q.root=t(q.root)
+ if(q.o)q.o=qNorm(qMul(R,q.o))
+ if(q.at){let n=qRot(R,q.at.n);q.at={...q.at,p:t(q.at.p),n,h:q.at.h+dot(n,T),ring:q.at.ring.map(t)}}
+ return q
+}
 // ---- bodies
 const pieceMass=q=>{let s=solid(q.f);return {m:s.V*matterList[q.m].rho,V:s.V,c:s.com}}
 function bodyMass(b){
@@ -111,7 +138,7 @@ function bodyMass(b){
 // Moves the local origin to the centre of mass without moving the body in the world.
 function recenter(b){
  let c=bodyMass(b),t=v=>sub(v,c)
- for(let q of b.pieces){q.f=moveFaces(q.f,t);q.c=t(q.c);if(q.root)q.root=t(q.root);if(q.at)q.at={...q.at,p:t(q.at.p),h:q.at.h-dot(q.at.n,c)}}
+ for(let q of b.pieces)movePiece(q,qId,mul(c,-1))
  for(let l of b.links)l.p=t(l.p)
  b.p=add(b.p,qRot(b.q,c))
  b.fixed=b.pieces.some(q=>q.r)
@@ -158,7 +185,7 @@ function splitPiece(b,i,{n,h}){
  let q=b.pieces[i],g=.002,a=carve(q.f,n,h-g),c=carve(q.f,mul(n,-1),-h-g)
  if(!a||!c)return null
  let j=b.pieces.length,side=p=>dot(n,p)<=h
- let pa={m:q.m,f:a,w:q.w||0},pc={m:q.m,f:c,w:q.w||0}
+ let keep=Object.fromEntries(extras.filter(k=>q[k]).map(k=>[k,q[k]])),pa={...keep,m:q.m,f:a,w:q.w||0},pc={...keep,m:q.m,f:c,w:q.w||0}
  if(q.r){let base=side(q.root||q.c);(base?pa:pc).r=1;(base?pa:pc).root=q.root}
  let pieces=b.pieces.map((v,k)=>k===i?pa:v).concat(pc)
  let links=b.links.map(l=>l.a===i||l.b===i?{a:l.a===i&&!side(l.p)?j:l.a,b:l.b===i&&!side(l.p)?j:l.b,p:l.p}:l)
@@ -173,10 +200,10 @@ function joinBodies(target,i,held,P,Q,point){
  let qi=qInv(target.q),R=qMul(qi,Q),T=qRot(qi,sub(P,target.p)),move=v=>add(qRot(R,v),T)
  let local=qRot(qi,sub(point,target.p)),n=target.pieces.length,best=0,far=Infinity
  let added=held.pieces.map((q,k)=>{
-  let f=moveFaces(q.f,move),d=Infinity
-  for(let {p} of f){let o=faceOut(p),h=dot(o,sub(local,p[0]));d=min(d,-h)}
+  let x=movePiece({...q,at:null,root:null,c:null},R,T),d=Infinity
+  for(let {p} of x.f){let o=faceOut(p),h=dot(o,sub(local,p[0]));d=min(d,-h)}
   if(-d<far){far=-d;best=k}
-  return {...q,f,at:null,d:0,r:0}
+  return {...x,d:0,r:0}
  })
  let links=[...target.links,...held.links.map(l=>({a:l.a+n,b:l.b+n,p:move(l.p)})),{a:i,b:best+n,p:local}]
  return makeBody([...target.pieces,...added],links,target.p,target.q)
@@ -211,18 +238,64 @@ const bite=(tool,target)=>clip(tool.hard/matterList[target].hard*1.15,.12,1)
 const wearLimit=q=>matterList[q.m].tough*3+q.mass*900
 
 // ---- saving
+// T temperature, fu fuel left while burning, ck cooked seconds, ru rust, co coated, e energy, mo mode, on switch, gr growth
+const extras=['T','fu','ck','ru','co','e','mo','on','gr']
 const milli=x=>round(x*2e4)/2e4
 function packBody(b){
  return {i:b.id,p:b.p.map(milli),q:b.q.map(x=>round(x*1e6)/1e6),s:b.pieces.map(q=>{
   let v=[],key=new Map(),c=q.f.map(({p,k})=>[k,...p.map(a=>{let s=a.map(milli),t=s.join();if(!key.has(t)){key.set(t,key.size);v.push(...s)}return key.get(t)})])
-  let o={m:q.m,v,c};if(q.w)o.w=round(q.w);if(q.r)o.r=1;if(q.root)o.o=q.root.map(milli)
+  let o={m:q.m,v,c};if(q.w)o.w=round(q.w);if(q.r)o.r=1;if(q.root)o.o=q.root.map(milli);if(q.o)o.q=q.o.map(x=>round(x*1e6)/1e6);if(q.pine)o.pine=1
+  for(let k of extras)if(q[k])o[k]=round(q[k]*100)/100
   return o
- }),l:b.links.map(l=>[l.a,l.b,...l.p.map(milli)])}
+ }),l:b.links.map(l=>[l.a,l.b,...l.p.map(milli)]),...(b.mob?{mob:b.mob}:{})}
 }
 function unpackBody(o){
- let b=makeBody(o.s.map(s=>({m:s.m,w:s.w||0,r:s.r||0,root:s.o,f:s.c.map(([k,...c])=>({k,p:c.map(i=>s.v.slice(i*3,i*3+3))}))})),o.l.map(l=>({a:l[0],b:l[1],p:l.slice(2)})),o.p,o.q)
- b.id=o.i
+ let b=makeBody(o.s.map(s=>({m:s.m,w:s.w||0,r:s.r||0,root:s.o,...(s.q?{o:s.q}:{}),...(s.pine?{pine:true}:{}),...Object.fromEntries(extras.filter(k=>s[k]).map(k=>[k,s[k]])),f:s.c.map(([k,...c])=>({k,p:c.map(i=>s.v.slice(i*3,i*3+3))}))})),o.l.map(l=>({a:l[0],b:l[1],p:l.slice(2)})),o.p,o.q)
+ b.id=o.i;if(o.mob)b.mob=o.mob
  return b
 }
 // Volume of each material, for blueprints.
 function recipe(b){let r={};for(let q of b.pieces)r[q.m]=(r[q.m]||0)+q.V;return r}
+
+// ---- moving parts: a link on the turning face of a bearing, engine or motor is a hinge
+function hingeOf(b,l){
+ for(let [i,j] of [[l.a,l.b],[l.b,l.a]]){
+  let q=b.pieces[i]
+  if(!hasHinge(q.m))continue
+  let ax=devAxis(q),e=spanOf(q.f,ax),c=dot(q.c,ax)
+  if(dot(l.p,ax)<c-(e[1]-e[0])*.3)return {dev:i,other:j,p:sub(q.c,mul(ax,c-e[0])),axis:mul(ax,-1)}
+ }
+ return null
+}
+// Groups pieces into rigid islands; `of[i]` is the island of piece i, island 0 the rooted or heaviest one.
+function islands(b){
+ let n=b.pieces.length,of=Array(n).fill(-1),hinges=[],rigid=[]
+ for(let l of b.links){let h=hasHinge(b.pieces[l.a].m)||hasHinge(b.pieces[l.b].m)?hingeOf(b,l):null;h?hinges.push(h):rigid.push(l)}
+ let near=Array.from({length:n},()=>[]);for(let l of rigid){near[l.a].push(l.b);near[l.b].push(l.a)}
+ let groups=[]
+ for(let i=0;i<n;i++)if(of[i]<0){let list=[i];of[i]=groups.length;for(let k=0;k<list.length;k++)for(let j of near[list[k]])if(of[j]<0){of[j]=groups.length;list.push(j)}groups.push(list)}
+ let weight=g=>g.reduce((a,i)=>a+b.pieces[i].mass+(b.pieces[i].r?1e6:0)+(b.pieces[i].m===SEAT?200:0),0),order=groups.map((g,i)=>i).sort((x,y)=>weight(groups[y])-weight(groups[x])),rank=[];order.forEach((g,i)=>rank[g]=i)
+ return {of:of.map(i=>rank[i]),groups:order.map(i=>groups[i]),hinges:hinges.filter(h=>of[h.dev]!==of[h.other])}
+}
+// Radius from the hinge axis and inertia about it, for the turning side.
+function spinInertia(b,list,p,axis){
+ let I=0
+ for(let i of list){let q=b.pieces[i],r=sub(q.c,p),d=sub(r,mul(axis,dot(r,axis))),s=0;for(let {p:pts} of q.f)for(let v of pts){let w=sub(v,q.c);s=max(s,norm(sub(w,mul(axis,dot(w,axis)))))}I+=q.mass*(dot(d,d)+s*s*.4)}
+ return max(I,.004)
+}
+function scalePiece(q,axes,ks){
+ let t=v=>{let d=sub(v,q.c),o=O;axes.forEach((a,i)=>o=add(o,mul(a,dot(d,a)*ks[i])));return add(q.c,o)}
+ q.f=moveFaces(q.f,t);q.at=null;q.d=0
+}
+// A disc or log slice: {axis,r,h}. Rolls as a true cylinder instead of a many-sided block.
+function roundOf(q){
+ for(let {p} of q.f){
+  if(p.length<7)continue
+  let c=mean(p),n=faceOut(p),rs=p.map(v=>norm(sub(v,c))),hi=max(...rs),lo=min(...rs);if(lo<hi*.9)continue
+  let e=spanOf(q.f,n),h=e[1]-e[0],r=0,out=0
+  for(let {p:pts} of q.f)for(let v of pts){let d=sub(v,c),k=norm(sub(d,mul(n,dot(d,n))));out=max(out,k)}
+  r=out;if(q.V<PI*r*r*h*.8)continue
+  return {axis:n,r:r*.985,h,c:add(c,mul(n,-h/2))}
+ }
+ return null
+}
