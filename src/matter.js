@@ -1,0 +1,228 @@
+// Materials, solid pieces and the rules for cutting, joining and swinging. Metres, kilograms, seconds.
+// A piece is one convex solid: {m:material, f:[{p:points,k:0 skin | 1 cut face}], w:wear, d:damage so far, r:1 if rooted}.
+// A body is a set of pieces held together by links {a,b,p}; its local origin is the centre of mass.
+const matterList=[
+ // name, density, hardness, toughness J/m², brittle, skin layer+tint, inside layer+tint, burn, heat conduction
+ {name:'木',rho:550,hard:.35,tough:4200,brittle:0,skin:[0,0xa98a72],core:[1,0xf0c890],burn:.8,heat:.1},
+ {name:'石',rho:2500,hard:.75,tough:3000,brittle:.3,skin:[2,0xe9ecf0],core:[2,0xffffff],burn:0,heat:.3},
+ {name:'赤鉄鉱',rho:4600,hard:.8,tough:4000,brittle:.22,skin:[3,0xffd0c0],core:[3,0xffe6dc],burn:0,heat:.45},
+ {name:'黄鉄鉱',rho:4400,hard:.78,tough:3400,brittle:.28,skin:[4,0xf0dc8a],core:[4,0xfff2ac],burn:0,heat:.4},
+ {name:'鉄',rho:7600,hard:.95,tough:16000,brittle:0,skin:[9,0xc9d2dc],core:[9,0xf2f6fa],burn:0,heat:.9},
+ {name:'粘土',rho:1700,hard:.12,tough:500,brittle:0,skin:[5,0xe0b096],core:[5,0xf2c6ac],burn:0,heat:.2},
+ {name:'珪砂岩',rho:1900,hard:.45,tough:1300,brittle:.15,skin:[6,0xf4e2bc],core:[1,0xfff4d8],burn:0,heat:.25},
+ {name:'葉',rho:6,hard:.05,tough:2,brittle:0,skin:[7,0xffffff],core:[7,0xffffff],burn:1,heat:.05},
+ {name:'轟石',rho:2100,hard:.5,tough:1500,brittle:.35,skin:[8,0xffffff],core:[8,0xffffff],burn:.9,heat:.2}
+]
+const LEAF=7,MIN_CUT=.03,LIFT=100
+
+const qId=[0,0,0,1]
+const qMul=(a,b)=>[a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]]
+const qInv=q=>[-q[0],-q[1],-q[2],q[3]]
+const qAxis=(n,a)=>{let s=sin(a/2);return [n[0]*s,n[1]*s,n[2]*s,cos(a/2)]}
+const qRot=(q,v)=>{let u=[q[0],q[1],q[2]],t=mul(cross(u,v),2);return add(add(v,mul(t,q[3])),cross(u,t))}
+const qNorm=q=>{let k=1/hypot(q[0],q[1],q[2],q[3]);return q.map(x=>x*k)}
+// Rotation whose columns are the orthonormal vectors x,y,z.
+function qBasis(x,y,z){
+ let t=x[0]+y[1]+z[2],q
+ if(t>0){let s=sqrt(t+1)*2;q=[(y[2]-z[1])/s,(z[0]-x[2])/s,(x[1]-y[0])/s,s/4]}
+ else if(x[0]>y[1]&&x[0]>z[2]){let s=sqrt(1+x[0]-y[1]-z[2])*2;q=[s/4,(y[0]+x[1])/s,(z[0]+x[2])/s,(y[2]-z[1])/s]}
+ else if(y[1]>z[2]){let s=sqrt(1+y[1]-x[0]-z[2])*2;q=[(y[0]+x[1])/s,s/4,(z[1]+y[2])/s,(z[0]-x[2])/s]}
+ else{let s=sqrt(1+z[2]-x[0]-y[1])*2;q=[(z[0]+x[2])/s,(z[1]+y[2])/s,s/4,(x[1]-y[0])/s]}
+ return qNorm(q)
+}
+const perp=n=>unit(cross(n,abs(n[1])<.8?Y:X))
+
+// ---- shapes
+const faces=(cell,k=0)=>cell.map(p=>({p,k}))
+// Like half() in core.js, but remembers which faces are fresh cuts. Keeps dot(x,n) <= h.
+function carve(f,n,h,kind=1){
+ let out=[],ring=[],pos=false,neg=false
+ for(let {p,k} of f){
+  let keep=[],a=p[p.length-1],u=dot(n,a)-h
+  for(let b of p){
+   let v=dot(n,b)-h
+   if(v>1e-7)pos=true
+   if(v<-1e-7)neg=true
+   if((u<-1e-7&&v>1e-7)||(v<-1e-7&&u>1e-7)){let q=add(a,mul(sub(b,a),u/(u-v)));keep.push(q);ring.push(q)}
+   if(abs(v)<=1e-7)ring.push(b)
+   if(v<=1e-7)keep.push(b)
+   a=b;u=v
+  }
+  keep=keep.filter((q,i)=>norm(sub(q,keep[(i+1)%keep.length]))>1e-5)
+  if(keep.length>=3)out.push({p:keep,k})
+ }
+ if(!neg)return null
+ if(!pos)return f
+ ring=ring.filter((p,i)=>ring.findIndex(q=>norm(sub(p,q))<1e-5)===i)
+ if(ring.length>=3){
+  let mid=mean(ring),u=unit(sub(ring[0],mid)),v=cross(n,u)
+  const phase=p=>Math.atan2(dot(sub(p,mid),v),dot(sub(p,mid),u))
+  out.push({p:ring.sort((a,b)=>phase(a)-phase(b)),k:kind})
+ }
+ return out
+}
+const polyArea=p=>{let s=O;for(let i=2;i<p.length;i++)s=add(s,cross(sub(p[i-1],p[0]),sub(p[i],p[0])));return norm(s)/2}
+const faceOut=p=>{let s=O;for(let i=2;i<p.length;i++)s=add(s,cross(sub(p[i-1],p[0]),sub(p[i],p[0])));return unit(s)}
+// The cross-crossRing polygon of a solid at a plane, or null.
+function crossRing(f,n,h){
+ let r=carve(f,n,h,2),c=r&&r!==f&&r.find(q=>q.k===2)
+ return c?c.p:null
+}
+const spanOf=(f,n)=>{let lo=Infinity,hi=-Infinity;for(let {p} of f)for(let v of p){let d=dot(v,n);if(d<lo)lo=d;if(d>hi)hi=d}return [lo,hi]}
+const solid=f=>measure([f.map(x=>x.p)])
+const moveFaces=(f,fn)=>f.map(({p,k})=>({p:p.map(fn),k}))
+// Faces must wind outwards; a mirrored or reversed cell is turned round.
+const outward=cell=>measure([cell]).V<0?cell.map(p=>p.slice().reverse()):cell
+function prism(n,r0,r1,h,turn=0){
+ let ring=(r,y)=>Array.from({length:n},(_,i)=>{let a=i/n*PI*2+turn;return [cos(a)*r,y,sin(a)*r]})
+ let lo=ring(r0,-h/2),hi=ring(r1,h/2),side=lo.map((p,i)=>{let j=(i+1)%n;return [p,hi[i],hi[j],lo[j]]})
+ return [...faces(outward([...side,hi.slice().reverse(),lo])).map((x,i)=>({p:x.p,k:i<n?0:1}))]
+}
+const block=(w,h,d,k=0)=>faces(outward(box(w,h,d)),k)
+// A stone-like lump: a box trimmed by random planes around it.
+function lumpFaces(seed,cuts=13,lo=.74){
+ let f=block(2,2,2)
+ for(let i=0;i<cuts;i++){
+  let u=wildRandom(seed,i,201)*2-1,a=(i+wildRandom(seed,i,202))*2.39996,k=sqrt(1-u*u),n=[cos(a)*k,u,sin(a)*k]
+  f=carve(f,n,lo+wildRandom(seed,i,203)*(.98-lo),0)
+ }
+ return f
+}
+// Longest direction of a solid and how elongated it is.
+function longAxis(f){
+ let c=O,n=0,a=[0,0,0,0,0,0]
+ for(let {p} of f)for(let v of p){c=add(c,v);n++}
+ c=mul(c,1/n)
+ for(let {p} of f)for(let v of p){let [x,y,z]=sub(v,c);a[0]+=x*x;a[1]+=y*y;a[2]+=z*z;a[3]+=x*y;a[4]+=y*z;a[5]+=x*z}
+ let v=unit(a[1]>=a[0]&&a[1]>=a[2]?[.08,1,.05]:a[0]>=a[2]?[1,.08,.05]:[.05,.08,1])
+ for(let i=0;i<24;i++)v=unit([a[0]*v[0]+a[3]*v[1]+a[5]*v[2],a[3]*v[0]+a[1]*v[1]+a[4]*v[2],a[5]*v[0]+a[4]*v[1]+a[2]*v[2]])
+ let u=perp(v),w=cross(v,u),size=n=>{let e=spanOf(f,n);return e[1]-e[0]},s=size(v)
+ return {axis:v,size:s,long:s>1.45*max(size(u),size(w))}
+}
+
+// ---- bodies
+const pieceMass=q=>{let s=solid(q.f);return {m:s.V*matterList[q.m].rho,V:s.V,c:s.com}}
+function bodyMass(b){
+ let m=0,c=O
+ for(let q of b.pieces){let s=pieceMass(q);q.mass=s.m;q.V=s.V;q.c=s.c;m+=s.m;c=add(c,mul(s.c,s.m))}
+ b.mass=m
+ return mul(c,1/m)
+}
+// Moves the local origin to the centre of mass without moving the body in the world.
+function recenter(b){
+ let c=bodyMass(b),t=v=>sub(v,c)
+ for(let q of b.pieces){q.f=moveFaces(q.f,t);q.c=t(q.c);if(q.root)q.root=t(q.root);if(q.at)q.at={...q.at,p:t(q.at.p),h:q.at.h-dot(q.at.n,c)}}
+ for(let l of b.links)l.p=t(l.p)
+ b.p=add(b.p,qRot(b.q,c))
+ b.fixed=b.pieces.some(q=>q.r)
+ return b
+}
+const makeBody=(pieces,links,p,q)=>recenter({pieces,links,p,q})
+// Splits a body into connected parts. Pieces listed in `drop` are left out.
+function components(b,drop){
+ let n=b.pieces.length,tag=Array(n).fill(-1),out=[]
+ for(let i=0;i<n;i++){
+  if(tag[i]>=0||drop?.has(i))continue
+  let list=[i],id=out.length;tag[i]=id
+  for(let k=0;k<list.length;k++)for(let l of b.links){
+   let j=l.a===list[k]?l.b:l.b===list[k]?l.a:-1
+   if(j>=0&&tag[j]<0&&!drop?.has(j)){tag[j]=id;list.push(j)}
+  }
+  let map=new Map(list.map((v,k)=>[v,k]))
+  out.push(makeBody(list.map(v=>b.pieces[v]),b.links.filter(l=>map.has(l.a)&&map.has(l.b)).map(l=>({a:map.get(l.a),b:map.get(l.b),p:l.p})),b.p,b.q))
+ }
+ return out
+}
+// The plane a blow would split piece i along. point and view are in the body's frame.
+// Mode 0 cuts across the long direction, mode 1 along it.
+function cutPlane(b,i,point,view,mode){
+ let q=b.pieces[i],ax=longAxis(q.f),n
+ if(ax.long)n=mode?cross(ax.axis,view):ax.axis
+ else n=mode?cross(cross(view,Y),view):cross(view,Y)
+ if(norm(n)<.05)n=perp(ax.long?ax.axis:view)
+ n=unit(n)
+ let br=matterList[q.m].brittle
+ if(br){
+  let s=[round(point[0]*40),round(point[1]*40),round(point[2]*40)],r=k=>wildRandom(s[0]+s[2]*57,s[1]+k*31,211)-.5
+  n=unit(add(n,mul([r(1),r(2),r(3)],br*2)))
+ }
+ let [lo,hi]=spanOf(q.f,n)
+ if(hi-lo<MIN_CUT*2.2)return null
+ let h=clip(dot(n,point),lo+MIN_CUT,hi-MIN_CUT),ring=crossRing(q.f,n,h)
+ if(!ring)return null
+ return {n,h,ring,p:point,area:polyArea(ring),grain:!!(mode&&ax.long&&q.m===0)}
+}
+const cutNeed=(m,plane)=>max(3,matterList[m].tough*plane.area*(plane.grain?.13:1)) // wood splits easily along the grain
+// Splits piece i in two along a plane and returns the resulting separate bodies.
+function splitPiece(b,i,{n,h}){
+ let q=b.pieces[i],g=.002,a=carve(q.f,n,h-g),c=carve(q.f,mul(n,-1),-h-g)
+ if(!a||!c)return null
+ let j=b.pieces.length,side=p=>dot(n,p)<=h
+ let pa={m:q.m,f:a,w:q.w||0},pc={m:q.m,f:c,w:q.w||0}
+ if(q.r){let base=side(q.root||q.c);(base?pa:pc).r=1;(base?pa:pc).root=q.root}
+ let pieces=b.pieces.map((v,k)=>k===i?pa:v).concat(pc)
+ let links=b.links.map(l=>l.a===i||l.b===i?{a:l.a===i&&!side(l.p)?j:l.a,b:l.b===i&&!side(l.p)?j:l.b,p:l.p}:l)
+ return components({pieces,links,p:b.p,q:b.q})
+}
+function detachPiece(b,i){
+ let q=b.pieces[i]
+ return components({...b,links:b.links.filter(l=>l.a!==i&&l.b!==i),pieces:b.pieces.map(v=>v===q&&v.r&&b.pieces.length===1?{...v,r:0}:v)})
+}
+// Joins held (posed at P,Q in the world) to piece i of target at a world point.
+function joinBodies(target,i,held,P,Q,point){
+ let qi=qInv(target.q),R=qMul(qi,Q),T=qRot(qi,sub(P,target.p)),move=v=>add(qRot(R,v),T)
+ let local=qRot(qi,sub(point,target.p)),n=target.pieces.length,best=0,far=Infinity
+ let added=held.pieces.map((q,k)=>{
+  let f=moveFaces(q.f,move),d=Infinity
+  for(let {p} of f){let o=faceOut(p),h=dot(o,sub(local,p[0]));d=min(d,-h)}
+  if(-d<far){far=-d;best=k}
+  return {...q,f,at:null,d:0,r:0}
+ })
+ let links=[...target.links,...held.links.map(l=>({a:l.a+n,b:l.b+n,p:move(l.p)})),{a:i,b:best+n,p:local}]
+ return makeBody([...target.pieces,...added],links,target.p,target.q)
+}
+
+// ---- swinging: energy, speed and edge all come from the shape, the weight and where it is held
+function toolStats(b,grip){
+ let m=b.mass,u=mul(grip,-1),L=norm(u)
+ u=L>.07?unit(u):longAxis(b.pieces[0].f).axis
+ if(L<=.07)L=0
+ let reach=0,I=.35
+ for(let q of b.pieces){
+  reach=max(reach,spanOf(q.f,u)[1]-dot(grip,u))
+  let r=sub(q.c,grip),s=spanOf(q.f,u);I+=q.mass*(dot(r,r)+(s[1]-s[0])**2/12)
+ }
+ let energy=26+60*min(1,L/.7),w=min(13,sqrt(2*energy/I)),E=.5*I*w*w,ref=perp(u),side=cross(u,ref),best=null
+ for(let k=0;k<12;k++){
+  let a=k*PI/6,f=add(mul(ref,cos(a)),mul(side,sin(a))),top=-Infinity,hit=-1
+  b.pieces.forEach((q,i)=>{
+   if(spanOf(q.f,u)[1]-dot(grip,u)<reach*.6)return
+   let e=spanOf(q.f,f)[1]
+   if(e>top){top=e;hit=i}
+  })
+  let ring=crossRing(b.pieces[hit].f,f,top-.012),area=ring?polyArea(ring):.0001,mat=matterList[b.pieces[hit].m]
+  let sharp=clip((.0016/area)**.45,.45,3.6),power=E*sharp*(.25+mat.hard)
+  if(!best||power>best.power)best={power,sharp,area,piece:hit,dir:f}
+ }
+ return {...best,u,E,w,time:.26+2.1/w,reach,I,lever:L,hard:matterList[b.pieces[best.piece].m].hard}
+}
+// How much of a blow reaches a target: soft tools do little to hard things.
+const bite=(tool,target)=>clip(tool.hard/matterList[target].hard*1.15,.12,1)
+const wearLimit=q=>matterList[q.m].tough*3+q.mass*900
+
+// ---- saving
+const milli=x=>round(x*2e4)/2e4
+function packBody(b){
+ return {i:b.id,p:b.p.map(milli),q:b.q.map(x=>round(x*1e6)/1e6),s:b.pieces.map(q=>{
+  let v=[],key=new Map(),c=q.f.map(({p,k})=>[k,...p.map(a=>{let s=a.map(milli),t=s.join();if(!key.has(t)){key.set(t,key.size);v.push(...s)}return key.get(t)})])
+  let o={m:q.m,v,c};if(q.w)o.w=round(q.w);if(q.r)o.r=1;if(q.root)o.o=q.root.map(milli)
+  return o
+ }),l:b.links.map(l=>[l.a,l.b,...l.p.map(milli)])}
+}
+function unpackBody(o){
+ let b=makeBody(o.s.map(s=>({m:s.m,w:s.w||0,r:s.r||0,root:s.o,f:s.c.map(([k,...c])=>({k,p:c.map(i=>s.v.slice(i*3,i*3+3))}))})),o.l.map(l=>({a:l[0],b:l[1],p:l.slice(2)})),o.p,o.q)
+ b.id=o.i
+ return b
+}
+// Volume of each material, for blueprints.
+function recipe(b){let r={};for(let q of b.pieces)r[q.m]=(r[q.m]||0)+q.V;return r}

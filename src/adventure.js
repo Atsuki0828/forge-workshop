@@ -596,12 +596,33 @@ function adventure(canvas,host){
  resize(canvas.width,canvas.height)
  return {resize,frame,down,move,up,press,save,reset,world:()=>s,buttons:()=>hit,settings:()=>set,project,slotPoint,page:()=>page,wheel:d=>zoom=clip(zoom*exp(d*.001),.6,2)}
 }
+// Keeps canvases exactly as large as the visible part of the page.
+function fitScreen(canvases,apply){
+ // 100vh would include the area behind a phone's browser bars, so both canvases follow the visible size.
+ const probe=document.createElement('div')
+ probe.style.cssText='position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'
+ document.body.append(probe)
+ let shown=''
+ function fit(){
+  let v=window.visualViewport,h=v?min(innerHeight,round(v.height*v.scale)):innerHeight,w=innerWidth
+  let q=getComputedStyle(probe),inset=[q.paddingTop,q.paddingRight,q.paddingBottom,q.paddingLeft].map(x=>parseFloat(x)||0)
+  let key=[w,h,...inset].join()
+  if(key===shown||!w||!h)return
+  shown=key
+  for(let e of canvases){e.style.width=w+'px';e.style.height=h+'px'}
+  apply(w,h,inset)
+ }
+ fit()
+ for(let e of ['resize','orientationchange','pageshow'])window.addEventListener(e,fit)
+ window.visualViewport?.addEventListener('resize',fit)
+ setInterval(fit,500) // some phones report the new size late after turning
+}
 function launchAdventure(canvas){
  const files=typeof assetFiles==='undefined'?[]:assetFiles,pictures={}
  const make=(w,h)=>{let c=document.createElement('canvas');c.width=w;c.height=h;return c}
  for(let f of files)if(/^(ui_|logo|title_)/.test(f)){
   let img=new Image(),name=f.slice(0,f.lastIndexOf('.'))
-  img.onload=()=>pictures[name]=img;img.src='assets/'+f
+  img.onload=()=>pictures[name]=img;img.src=typeof assetData!=='undefined'&&assetData[f]||'assets/'+f
  }
  const stage=document.createElement('canvas')
  canvas.before(stage)
@@ -622,24 +643,7 @@ function launchAdventure(canvas){
   icon:n=>pictures['ui_'+n],picture:n=>pictures[n],
   load:k=>localStorage.getItem(k),save:(k,v)=>localStorage.setItem(k,v),bench:()=>location.search='bench=1'}
  let app=adventure(canvas,host),last=performance.now()
- // 100vh would include the area behind a phone's browser bars, so both canvases follow the visible size.
- const probe=document.createElement('div')
- probe.style.cssText='position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'
- document.body.append(probe)
- let shown=''
- function fit(){
-  let v=window.visualViewport,h=v?min(innerHeight,round(v.height*v.scale)):innerHeight,w=innerWidth
-  let q=getComputedStyle(probe),inset=[q.paddingTop,q.paddingRight,q.paddingBottom,q.paddingLeft].map(x=>parseFloat(x)||0)
-  let key=[w,h,...inset].join()
-  if(key===shown||!w||!h)return
-  shown=key
-  for(let e of [stage,canvas]){e.style.width=w+'px';e.style.height=h+'px'}
-  app.resize(w,h,inset)
- }
- fit()
- for(let e of ['resize','orientationchange','pageshow'])window.addEventListener(e,fit)
- window.visualViewport?.addEventListener('resize',fit)
- setInterval(fit,500) // some phones report the new size late after turning
+ fitScreen([stage,canvas],(w,h,inset)=>app.resize(w,h,inset))
  canvas.onpointerdown=e=>{try{canvas.setPointerCapture(e.pointerId)}catch{}app.down(e.pointerId,e.clientX,e.clientY);e.preventDefault()}
  canvas.onpointermove=e=>app.move(e.pointerId,e.clientX,e.clientY)
  canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>app.up(e.pointerId)

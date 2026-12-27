@@ -88,7 +88,8 @@ function textureKit(T,files=[],base='assets/'){
   if(!file)return
   let img=new Image()
   img.onload=()=>done(img)
-  img.src=base+file
+  // Pictures are packed into the page as data, so a copied file still shows them.
+  img.src=typeof assetData!=='undefined'&&assetData[file]||base+file
  }
  // get(name) returns the texture at once; if a file exists it swaps in when loaded and onCustom runs.
  function get(name,onCustom){

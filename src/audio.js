@@ -49,6 +49,14 @@ function soundKit(){
   if(kind==='hit'){tone(sfx,'triangle',190,50,t,.2,.34);hiss(sfx,t,.14,.2,'bandpass',900,300)}
   if(kind==='bump'){tone(sfx,'sine',100,42,t,.2,.45);hiss(sfx,t,.12,.22,'lowpass',700,150)}
   if(kind==='loot'){tone(sfx,'sine',hz(81),hz(81),t,.14,.14);tone(sfx,'sine',hz(88),hz(88),t+.07,.26,.14);tone(sfx,'triangle',hz(93),hz(93),t+.13,.3,.07)}
+  if(kind==='chop'){tone(sfx,'triangle',240,85,t,.13,.4);hiss(sfx,t,.09,.32,'bandpass',1300,420)}
+  if(kind==='clink'){tone(sfx,'triangle',1350+Math.random()*500,900,t,.09,.16);tone(sfx,'sine',2900,2300,t,.06,.07);hiss(sfx,t,.06,.24,'highpass',2600,1500)}
+  if(kind==='crack'){hiss(sfx,t,.3,.5,'bandpass',900,180);hiss(sfx,t+.05,.12,.3,'highpass',2400,1200);tone(sfx,'triangle',150,52,t,.28,.4)}
+  if(kind==='thump'){tone(sfx,'sine',110,44,t,.17,.42);hiss(sfx,t,.12,.16,'lowpass',600,140)}
+  if(kind==='swing')hiss(sfx,t,.2,.1,'bandpass',500,1500)
+  if(kind==='rustle')hiss(sfx,t,.28,.2,'highpass',2600,4600)
+  if(kind==='step')hiss(sfx,t,.07,.045,'lowpass',900,300)
+  if(kind==='pop'){tone(sfx,'sine',420,760,t,.1,.22);tone(sfx,'triangle',760,1150,t+.06,.12,.12)}
   if(kind==='click')tone(sfx,'triangle',660,900,t,.06,.09)
   if(kind==='win')[69,73,76,81,85,88].forEach((n,i)=>{tone(sfx,'triangle',hz(n),hz(n),t+i*.1,.75,.16);tone(sfx,'sine',hz(n+12),hz(n+12),t+i*.1,.5,.06)})
  }

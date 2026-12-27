@@ -1,0 +1,389 @@
+// Sandbox controls and screens: a transparent 2D layer over the picture from scene.js.
+// host: {view,audio,touch,dpr,load():saved,save(pack),canvas,picture(name),bench(),old(),wipe()}
+const playDefault={quality:'auto',shadow:1,grass:1,dust:1,muzzle:1,shake:1,bgm:1,sfx:1,hint:1,flipX:0,flipY:0}
+const playLight={quality:'low',shadow:0,grass:0,dust:0,muzzle:0,shake:0}
+function play(canvas,host,R){
+ const c=canvas.getContext('2d'),view=host.view||{draw(){return 0},resize(){},settings(){},event(){},attach(){}},audio=host.audio
+ const gold='#ffc56c',navy='#0d2436',paper='#f6f3e6',mint='#7be6d3',muted='#a9bccb',red='#ff7a66',{floor}=Math
+ let W=800,H=600,fitK=1,inT=0,inR=0,inB=0,inL=0,page=host.title?'title':'',back='',hit=[],touches=new Map(),keys={},messages=[],time=0,saveAt=4,saveFail=false,leaf=0,shake=0,bob=0,stepAt=0,wait=1
+ let set={...playDefault,...(host.settings||{})},sim,resumed=!!host.saved?.meta
+ function begin(saved){sim=sandbox(R,{seed:host.seed||1,saved,event});view.attach(sim);return sim}
+ begin(host.saved)
+ function applySettings(change){Object.assign(set,change);host.keep?.(set);view.settings(set);audio?.settings(set);if(!set.shake)shake=0}
+ applySettings({})
+ function save(){try{let r=host.save?.(sim.pack());r?.then?.(()=>{saveFail=false},()=>{saveFail=true})}catch{saveFail=true}}
+ const say=msg=>{messages=[{msg,end:time+2.8}]}
+
+ // ---- hints: a suggested order, never a requirement
+ const hints=[
+  ['stone','足もとの石に照準を合わせて「持つ」','まず、石を拾ってみよう'],
+  ['chip','石を持ったまま、別の大きな石を「振る」で叩く','石を割って、刃になる薄い破片を作ろう'],
+  ['axe','枝の先に照準を合わせ「くっつける」→位置を見て決定','枝の先に石を付けると石斧になる'],
+  ['grip','いったん置いて、石斧の柄の端を「持つ」','柄の端を持つほど、威力が上がる'],
+  ['tree','木の幹を石斧で叩く。黄色い輪が切れる場所','木を切り倒そう'],
+  ['plank','倒した木で「切る向き」を縦にして叩く','丸太を縦に割ると、板になる'],
+  ['fix','板を持って「くっつける」→ 地面に照準で固定','地面に固定して、壁や柱を立てよう'],
+  ['book','作った物を持って「設計図」から登録','気に入った物は設計図に残せる']
+ ]
+ const doneStep=k=>{if(!sim.done[k]){sim.done[k]=1;if(set.hint&&!page)audio?.play('loot')}}
+ const hint=()=>hints.find(h=>!sim.done[h[0]])
+ function event(kind,o){
+  view.event(kind,o)
+  const s={hit:o?.m===0?'chop':'clink',thud:'thump',split:'crack',leaf:'rustle',swing:'swing',join:'pop',detach:'pop',grab:'pop',put:'thump',throw:'swing',undo:'click',land:'thump',snap:'crack',worn:'crack',built:'pop',book:'loot'}[kind]
+  if(s)audio?.play(s)
+  if(kind==='say')say(o)
+  if((kind==='hit'||kind==='split'||kind==='land')&&set.shake)shake=min(1,shake+(kind==='hit'?.3:.45))
+  if(!sim)return
+  if(kind==='grab'){if(o.b.pieces.some(q=>q.m===1))doneStep('stone');if(o.axe)doneStep('grip')}
+  if(kind==='split'){if(o.m===1||o.m===2||o.m===3)doneStep('chip');if(o.tree)doneStep('tree');if(o.m===0&&!o.tree&&sim.mode.cut)doneStep('plank')}
+  if(kind==='join'){if(o.ground)doneStep('fix');else if(new Set(o.b.pieces.map(q=>q.m)).size>1&&!o.b.fixed)doneStep('axe')}
+  if(kind==='book')doneStep('book')
+  if(kind==='worn')say(matterList[o.m].name+'の刃が傷んで砕けました')
+  if(kind==='snap')say('強い衝撃で、つなぎ目が外れました')
+ }
+
+ // ---- screen
+ function resize(w,h,inset=[0,0,0,0]){
+  let turned=(w<h)!==(W<H)||abs(w-W*fitK)>1,[t,r,b,l]=inset,high=h-t-b,wide=w-l-r
+  fitK=max(.45,w<h?min(1,high/530,wide/350):min(1,high/330,wide/600))
+  W=w/fitK;H=h/fitK;inT=t/fitK;inR=r/fitK;inB=b/fitK;inL=l/fitK
+  let scale=min(2,host.dpr||1,2200/max(w,h))
+  canvas.width=round(w*scale);canvas.height=round(h*scale);c.setTransform(scale*fitK,0,0,scale*fitK,0,0)
+  view.resize(w,h,host.dpr||1)
+  if(turned)reset()
+ }
+ function reset(){keys={};touches.clear()}
+ const right=()=>W-inR,base=()=>H-inB,tall=()=>W<H,compact=()=>H<500
+ const fov=()=>tall()?72:62
+ function ray(x,y){
+  let f=sim.forward(),r=[cos(sim.me.yaw),0,sin(sim.me.yaw)],u=cross(r,f),lens=H/2/Math.tan(fov()*rad/2)
+  return unit(add(f,add(mul(r,(x-W/2)/lens),mul(u,(H/2-y)/lens))))
+ }
+ function project(p){
+  let f=sim.forward(),r=[cos(sim.me.yaw),0,sin(sim.me.yaw)],u=cross(r,f),d=sub(p,sim.eye()),z=dot(d,f),lens=H/2/Math.tan(fov()*rad/2)
+  return [W/2+dot(d,r)*lens/z,H/2-dot(d,u)*lens/z,z]
+ }
+
+ // ---- drawing helpers
+ function rect(x,y,w,h,col,r=10,edge){c.fillStyle=col;c.beginPath();c.roundRect(x,y,w,h,min(r,w/2,h/2));c.fill();if(edge){c.strokeStyle=edge;c.lineWidth=1.5;c.stroke()}}
+ const font=(size,bold=true)=>(bold?'bold ':'')+size+'px "Noto Sans CJK JP","Hiragino Sans",system-ui,sans-serif'
+ function label(t,x,y,size=14,col=paper,align='left',width=W,bold=true){c.fillStyle=col;c.font=font(size,bold);c.textAlign=align;c.textBaseline='middle';c.fillText(String(t),x,y,max(1,width))}
+ const measureText=(t,size)=>{c.font=font(size);return c.measureText(t).width}
+ function wrap(text,width,size){
+  c.font=font(size);let lines=['']
+  for(let p of String(text).split(/(?<=[。、 　→])/)){if(c.measureText(lines.at(-1)+p).width<=width||!lines.at(-1))lines[lines.length-1]+=p;else lines.push(p)}
+  return lines.flatMap(l=>{
+   let n=Math.ceil(c.measureText(l).width/width),each=Math.ceil(l.length/max(1,n)),out=[]
+   for(let ch of l){if(!out.length||out.at(-1).length>=each)out.push(ch);else out[out.length-1]+=ch}
+   return out
+  })
+ }
+ const disc=(x,y,r,col)=>{c.fillStyle=col;c.beginPath();c.arc(x,y,r,0,7);c.fill()},ringAt=(x,y,r,col,w=2)=>{c.strokeStyle=col;c.lineWidth=w;c.beginPath();c.arc(x,y,r,0,7);c.stroke()}
+ function icon(name,x,y,size,col){
+  c.save();c.translate(x,y);c.scale(size/24,size/24);c.strokeStyle=c.fillStyle=col;c.lineWidth=2.4;c.lineCap=c.lineJoin='round'
+  const path=(p,close,fill)=>{c.beginPath();p.forEach(([a,b],i)=>i?c.lineTo(a,b):c.moveTo(a,b));if(close)c.closePath();fill?c.fill():c.stroke()},arc=(x,y,r,a,b)=>{c.beginPath();c.arc(x,y,r,a,b);c.stroke()},head=(x,y,a)=>{c.save();c.translate(x,y);c.rotate(a);path([[-4,-4],[3,0],[-4,4]],1,1);c.restore()}
+  const d={
+   grab:()=>{for(let [x,t] of [[-6,-6],[-2,-9],[2,-9],[6,-6]])path([[x,t],[x,1]]);c.beginPath();c.moveTo(-6,0);c.lineTo(-6,5);c.quadraticCurveTo(0,13,6,5);c.lineTo(6,0);c.fill();path([[-10,0],[-6,5]])},
+   swing:()=>{path([[-8,9],[3,-3]]);path([[-1,-7],[4,-10],[9,-5],[7,0]],1,1)},
+   put:()=>{path([[0,-10],[0,2]]);path([[-5,-3],[0,3],[5,-3]]);path([[-9,9],[9,9]])},
+   join:()=>{c.strokeRect(-9,-1,9,9);path([[2,-9],[9,-9],[9,-2],[2,-2]],1,1)},
+   apart:()=>{c.strokeRect(-10,-3,8,8);c.strokeRect(3,-3,8,8);path([[.5,-10],[.5,10]])},
+   jump:()=>{path([[-7,1],[0,-7],[7,1]]);path([[0,-6],[0,9]])},
+   throw:()=>{arc(-5,5,4,0,7);path([[0,0],[8,-8]]);path([[2,-9],[9,-9],[9,-2]])},
+   cut:()=>{path([[0,-10],[0,-5]]);path([[0,-2],[0,3]]);path([[0,6],[0,10]]);c.strokeRect(-9,-5,18,10)},
+   rip:()=>{path([[-11,0],[-6,0]]);path([[-3,0],[3,0]]);path([[6,0],[11,0]]);c.strokeRect(-9,-5,18,10)},
+   spinY:()=>{c.beginPath();c.ellipse(0,1,10,4.5,0,.5,5.6);c.stroke();head(8,-2,-.9)},
+   spinX:()=>{c.beginPath();c.ellipse(0,0,4.5,10,0,-1,4.1);c.stroke();head(3,-9,.4)},
+   spinZ:()=>{arc(0,0,8,-.6,4.4);head(6,-5,-1.1)},
+   magnet:()=>{c.lineWidth=5;c.beginPath();c.moveTo(-6,-8);c.lineTo(-6,1);c.arc(0,1,6,PI,0,true);c.lineTo(6,-8);c.stroke()},
+   close:()=>{path([[-7,-7],[7,7]]);path([[7,-7],[-7,7]])},check:()=>{c.lineWidth=3.4;path([[-8,0],[-2,7],[9,-7]])},
+   menu:()=>{for(let b of [-6,0,6])path([[-8,b],[8,b]])},undo:()=>{arc(1,2,7,-2.4,2);path([[-9,-3],[-3,-9],[-2,-1]],1,1)},
+   book:()=>{path([[-9,-8],[9,-8],[9,8],[-9,8]],1);path([[-5,-3],[2,-3],[2,3],[-5,3]],1);path([[5,-3],[5,3]])}
+  }
+  d[name]?.();c.restore()
+ }
+ function btn(t,x,y,w,h,fn,on=false,size=14,off=false){rect(x,y,w,h,on?gold:'#16334aee',12,on?'#fff3':'#ffffff22');label(t,x+w/2,y+h/2,size,off?'#7890a2':on?navy:paper,'center',w-10);hit.push({t,x,y,w,h,fn})}
+ function knob(t,name,x,y,r,fn,on=false,pulse=false){
+  disc(x,y+2,r,'#0004');disc(x,y,r,on?'#ffc56cf2':'#10293ce0');ringAt(x,y,r-1,on?'#fff8':'#ffffff38')
+  if(pulse)ringAt(x,y,r+3+sin(time*5)*2,gold,3)
+  icon(name,x,y-5,r*.82,on?navy:paper);label(t,x,y+r*.55,max(9.5,r*.3),on?navy:paper,'center',r*1.75)
+  hit.push({t,x:x-r,y:y-r,w:r*2,h:r*2,fn})
+ }
+
+ // ---- playing
+ const kg=m=>(m<1?m.toFixed(2):m<20?m.toFixed(1):round(m))+' kg'
+ const nameOf=b=>{
+  let v=recipe(b),l=Object.keys(v).sort((a,b_)=>v[b_]*matterList[b_].rho-v[a]*matterList[a].rho).filter(m=>+m!==LEAF||b.pieces.length===1),tree=b.pieces.some(q=>q.m===LEAF)&&b.pieces.length>1
+  return tree?(b.fixed?'生えている木':'倒れた木'):l.map(m=>matterList[m].name).join('＋')+(b.pieces.length>1?'（'+b.pieces.length+'部品）':'')
+ }
+ function hud(ghost,plan){
+  let L=inL,T=inT,Rt=right(),D=base(),me=sim.me,b=sim.hand.b,m=sim.mode,h=sim.aim(),land=sim.land,x=me.p[0],z=me.p[2]
+  // place, warmth and the way home
+  let away=hypot(x,z),text=land.biomeNames[land.biome(x,z)]+'  '+land.warmth(x,z)+'℃',w=measureText(text,12.5)+(away>25?104:24)
+  rect(L+10,T+10,w,30,'#0d2436cc',15);label(text,L+22,T+25,12.5)
+  if(away>25){
+   let a=Math.atan2(-x,z)-me.yaw,X=L+w-62
+   c.save();c.translate(X,T+25);c.rotate(a);c.fillStyle=gold;c.beginPath();c.moveTo(0,-8);c.lineTo(5.5,6);c.lineTo(0,3);c.lineTo(-5.5,6);c.fill();c.restore();label((away<1000?round(away)+' m':(away/1000).toFixed(1)+' km'),X+13,T+25,11.5,gold)
+  }
+  knob('メニュー','menu',Rt-32,T+32,23,()=>open_('pause'));knob('設計図','book',Rt-84,T+32,23,()=>open_('book'))
+  if(sim.history())knob('1手戻す','undo',Rt-136,T+32,23,()=>sim.undo())
+  let y=T+64,step=set.hint&&hint()
+  if(step){
+   let ww=min(compact()?300:330,Rt-L-20),lines=wrap(step[1],ww-26,12.5)
+   rect(L+10,y,ww,30+lines.length*17,'#0d2436d8',13);label(step[2],L+22,y+15,11,gold,'left',ww-26);lines.forEach((t,i)=>label(t,L+22,y+34+i*17,12.5,paper,'left',ww-26));y+=38+lines.length*17
+  }
+  if(b&&!m.join){
+   let s=sim.hand.stats,ww=min(260,Rt-L-20),off=norm(sub(O,sim.hand.grip))
+   rect(L+10,y,ww,42,'#0d2436c0',13);label(nameOf(b)+'  '+kg(b.mass),L+22,y+13,12,paper,'left',ww-24)
+   label('威力 '+round(s.power)+'　1振り '+s.time.toFixed(1)+'秒　重心まで '+round(off*100)+'cm',L+22,y+30,11,mint,'left',ww-24)
+   let q=b.pieces[s.piece],k=(q.w||0)/wearLimit(q);if(k>.5)rect(L+ww-46,y+9,44*(1-k),6,k>.8?red:gold,3)
+  }
+  // crosshair and what it points at
+  let cx=W/2,cy=H/2
+  ringAt(cx,cy,9,h?.b?'#ffc56c':'#ffffffaa',2);disc(cx,cy,1.8,'#fff')
+  if(h?.b&&!m.join){
+   let q=h.piece,t=q.m===LEAF?'葉':nameOf(h.b)+'  '+kg(h.b.mass),ww=measureText(t,12)+22
+   rect(cx-ww/2,cy+20,ww,22,'#0d2436c8',11);label(t,cx,cy+31,12,paper,'center')
+   if(plan){
+    rect(cx-44,cy+47,88,8,'#0d2436d0',4);rect(cx-43,cy+48,max(4,86*min(1,plan.got/plan.need)),6,gold,3)
+    let p=b?sim.hand.stats.power*bite(sim.hand.stats,q.m):0,n=Math.ceil((plan.need-plan.got)/max(.1,p));label(n>40?'この道具では歯が立たない':'あと '+n+' 回で切れる',cx,cy+66,11.5,n>40?red:gold,'center')
+   }
+  }
+  if(m.join&&ghost){
+   let msg=ghost.free?'くっつける場所に照準を合わせる':ghost.h.b?'この位置にくっつける':'地面に固定する',ww=measureText(msg,12.5)+24
+   rect(cx-ww/2,cy+70,ww,26,'#0d2436d8',13);label(msg,cx,cy+83,12.5,ghost.free?muted:mint,'center')
+   // centre of mass once joined
+   let parts=[[b.mass,ghost.p]];if(ghost.h?.b)parts.push([ghost.h.b.mass,ghost.h.b.p])
+   let M=parts.reduce((a,v)=>a+v[0],0),com=parts.reduce((a,v)=>add(a,mul(v[1],v[0]/M)),O),[u,v,k]=project(com)
+   if(k>.1&&!ghost.free){disc(u,v,8,paper);c.fillStyle=navy;for(let i of [0,2]){c.beginPath();c.moveTo(u,v);c.arc(u,v,8,i*PI/2,(i+1)*PI/2);c.fill()}ringAt(u,v,8,navy,1.5);c.strokeStyle=red;c.lineWidth=3;c.beginPath();c.moveTo(u,v+10);c.lineTo(u,v+30);c.stroke();c.fillStyle=red;c.beginPath();c.moveTo(u-5,v+28);c.lineTo(u+5,v+28);c.lineTo(u,v+36);c.fill();label('重心',u+13,v,11,paper)}
+  }
+  // actions
+  let X=Rt-58,Y=D-64,want=set.hint&&hint()?.[0]
+  if(m.join){
+   knob('決定','check',X,Y,38,()=>sim.join(),!!ghost&&!ghost.free);knob('やめる','close',X-78,Y+12,26,()=>{m.join=false})
+   knob('横に回す','spinY',X,Y-78,27,()=>sim.turn('y'));knob('縦に回す','spinX',X-66,Y-54,27,()=>sim.turn('x'));knob('ひねる','spinZ',X-66,Y-114,27,()=>sim.turn('z'));knob(m.snap?'吸着 ON':'吸着 OFF','magnet',X,Y-140,27,()=>{m.snap=!m.snap},m.snap)
+  }else if(b){
+   knob('振る','swing',X,Y,38,'swing',!!keys.swing);knob('置く','put',X-78,Y+12,27,()=>sim.put())
+   knob('くっつける','join',X-66,Y-54,28,()=>{m.join=true;m.turn=qId},false,want==='axe'&&b.pieces.some(q=>q.m!==0)||want==='fix');knob('ジャンプ','jump',X,Y-78,26,'jump')
+   knob(m.cut?'切る：縦':'切る：横',m.cut?'rip':'cut',X,Y-138,26,()=>{m.cut=1-m.cut},!!m.cut,want==='plank'&&!m.cut);knob('投げる','throw',X-66,Y-112,25,()=>sim.put(true))
+  }else{
+   knob('持つ','grab',X,Y,38,()=>sim.grab(),!!(h?.b&&!h.b.fixed&&h.b.mass<=LIFT));knob('ジャンプ','jump',X,Y-78,26,'jump')
+   if(h?.b&&(h.b.pieces.length>1||h.b.pieces[0].r)&&!(h.b.wild&&h.b.fixed))knob('切り離す','apart',X-78,Y+12,28,()=>sim.detach())
+  }
+  if(host.touch){
+   let j=[...touches.values()].find(v=>v.type==='joy'),run=j&&hypot(j.dx,j.dy)>.97
+   disc(L+82,D-86,58,'#0d243688');ringAt(L+82,D-86,57,run?gold:'#ffffff55');disc(L+82+(j?.dx||0)*38,D-86+(j?.dy||0)*38,25,'#ffffffcc')
+   hit.push({t:'操縦',x:0,y:D-168,w:L+166,h:H-D+168,fn:'joy'})
+  }else if(!compact()&&W>900){
+   let t=(host.locked?.()?'':'クリックで操作開始 ・ ')+'WASD 移動 ・ Shift 走る ・ 左クリック 持つ／振る／決定 ・ 右クリック 置く ・ E くっつける ・ R T G 回す ・ C 切る向き ・ X 切り離す ・ Z 戻す',ww=min(W-280,measureText(t,12)+28)
+   rect(L+10,D-42,ww,30,'#0d2436b8',15);label(t,L+24,D-27,12,paper,'left',ww-28)
+  }
+  if(me.wet){c.fillStyle='#1d8fa833';c.fillRect(0,0,W,H)}
+ }
+
+ // ---- pages
+ const open_=p=>{page=p;reset();host.unlock?.();if(p)save()}
+ function card(w,h){c.fillStyle='#06162480';c.fillRect(0,0,W,H);w=min(right()-inL-20,w);h=min(base()-inT-16,h);let x=(inL+right()-w)/2,y=(inT+base()-h)/2;rect(x,y,w,h,'#0f2638f8',20,'#ffffff22');return [x,y,w,h]}
+ function list(items,x,y,w,h,cols){let rows=Math.ceil(items.length/cols),r=min(54,h/rows),cw=(w-(cols-1)*8)/cols;items.forEach(([t,fn,on],i)=>btn(t,x+(i%cols)*(cw+8),y+floor(i/cols)*r,cw,r-7,fn,on,13.5))}
+ function pause(){
+  let cols=H<560?2:1,[x,y,w,h]=card(cols>1?560:400,cols>1?300:478)
+  label('メニュー',x+18,y+28,19);label(saveFail?'この端末では保存できません':'自動で保存されます',x+18,y+54,12,saveFail?red:muted)
+  list([['ゲームに戻る',()=>open_(''),true],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['拠点（風車）へ帰る',()=>{sim.warp([0,sim.land.height(0,0)+.1,0]);wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
+ }
+ function settings(){
+  let [x,y,w,h]=card(420,500),X=x+14,b=w-28,step=(h-52)/9.2
+  label('設定',x+18,y+26,19);label('重いと感じたら切ってください',x+w-16,y+27,11,muted,'right',w-100)
+  const t=(name,key)=>[name+'　'+(set[key]?'ON':'OFF'),()=>applySettings({[key]:set[key]?0:1}),!!set[key]]
+  list([t('火花・破片','muzzle'),t('砂ぼこり','dust'),t('画面揺れ','shake'),t('影','shadow'),t('草と花','grass'),t('ヒント','hint'),t('BGM','bgm'),t('効果音','sfx'),t('視点の左右反転','flipX'),t('視点の上下反転','flipY')],X,y+48,b,step*5,2)
+  label('画質（解像度）',X+4,y+48+step*5+8,12,muted)
+  list([['自動','auto'],['高','high'],['軽い','low']].map(([n,v])=>[n,()=>applySettings({quality:v}),set.quality===v]),X,y+48+step*5+20,b,step,3)
+  list([['軽量モード',()=>applySettings(playLight)],['すべてON',()=>applySettings({...playDefault,flipX:set.flipX,flipY:set.flipY})]],X,y+48+step*6+24,b,step,2)
+  btn('閉じる',X,y+h-step+2,b,step-10,()=>open_(back==='title'?'title':'pause'))
+ }
+ function help(){
+  let [x,y,w,h]=card(460,520),b=w-46,size=compact()?11:12.5,gap=compact()?14:17
+  label('操作と遊び方',x+18,y+28,19)
+  let text=['決まったレシピはありません。割る・くっつけるの組み合わせで、何でも作れます。','「振る」で叩くと、黄色い輪の場所で割れます。「切る」の横・縦で向きを変えます。','「くっつける」で半透明の位置を確かめて「決定」。地面に向けると固定できます。','道具の威力は、重さ・刃の薄さ・柄の長さ・持つ位置で決まります。重すぎると振りが遅くなります。','薄い刃ほどよく切れますが、傷みやすくなります。','1手戻す：直前の切断・接合・切り離しを取り消します。',host.touch?'左のスティックで移動（いっぱいに倒すと走る）、空いた所をなぞって見回し、物をタップして持つ。':'WASD 移動、Shift 走る、Space ジャンプ、マウスで見回し。E くっつける、Q 投げる、C 切る向き、R・T・G 回す、X 切り離す、Z 戻す、B 設計図。','火・製鉄・スライム・乗り物・電気は、これから順番に追加します。'],ty=y+56
+  for(let t of text){let l=wrap(t,b,size);disc(x+20,ty,3,mint);for(let s of l){label(s,x+30,ty,size,paper,'left',b);ty+=gap}ty+=compact()?2:6}
+  btn('閉じる',x+14,y+h-48,w-28,38,()=>open_(back==='title'?'title':''),true)
+ }
+ function book(){
+  let [x,y,w,h]=card(480,560),b=sim.hand.b,have=sim.stock(),each=compact()?2:max(1,floor((h-172)/84)),pages=max(1,Math.ceil(sim.book.length/each));leaf=min(leaf,pages-1)
+  label('設計図',x+18,y+28,19);label('近く（9m以内）に落ちている素材を使って組み立てます',x+18,y+51,11.5,muted,'left',w-36)
+  btn(b?'手に持っている物を登録':'物を手に持つと登録できます',x+14,y+66,w-28,40,()=>{if(sim.register())leaf=99},!!b,14,!b)
+  sim.book.slice(leaf*each,leaf*each+each).forEach((p,i)=>{
+   let n=leaf*each+i,Y=y+116+i*84,ok=true
+   rect(x+14,Y,w-28,76,'#17344a',12)
+   label(p.name+'　'+p.parts+'部品　'+kg(p.mass),x+26,Y+17,13.5,paper,'left',w-160)
+   let X=x+26;for(let m in p.need){let g=(have[m]||0)>=p.need[m]*.999;ok=ok&&g;let t=matterList[m].name+' '+(p.need[m]*matterList[m].rho).toFixed(1)+'/'+((have[m]||0)*matterList[m].rho).toFixed(1)+'kg';label(t,X,Y+38+(X>x+w-190?0:0),11.5,g?mint:red,'left',w-60);X+=measureText(t,11.5)+12}
+   label(ok?'材料がそろっています':'必要量／近くの量',x+26,Y+58,11,ok?gold:muted)
+   btn('作る',x+w-132,Y+34,62,34,()=>{sim.build(n);if(sim.hand.b||ok)open_('')},ok,14,!ok);btn('消す',x+w-66,Y+34,44,34,()=>{sim.book.splice(n,1);save()},false,12)
+  })
+  if(!sim.book.length)label('まだ設計図がありません',x+w/2,y+150,13,muted,'center')
+  if(pages>1){btn('‹',x+14,y+h-50,50,38,()=>{leaf=(leaf+pages-1)%pages});btn('›',x+w-64,y+h-50,50,38,()=>{leaf=(leaf+1)%pages});btn('閉じる',x+72,y+h-50,w-144,38,()=>open_(''),true)}
+  else btn('閉じる',x+14,y+h-50,w-28,38,()=>open_(''),true)
+ }
+ function confirm_(){
+  let [x,y,w,h]=card(400,220)
+  label('世界を作り直しますか？',x+w/2,y+44,18,paper,'center',w-20);wrap('作った物と設計図は全て消え、元に戻せません。別の地形の世界になります。',w-50,13).forEach((t,i)=>label(t,x+w/2,y+80+i*20,13,muted,'center',w-30))
+  btn('やめる',x+16,y+h-62,w/2-22,46,()=>open_('pause'),true);btn('全て消して作り直す',x+w/2+6,y+h-62,w/2-22,46,()=>{host.wipe?.();host.seed=floor(Math.random()*1e6)+1;begin(null);resumed=false;wait=1;save();open_('')})
+ }
+ function title(){
+  let g=c.createLinearGradient(0,0,0,H);g.addColorStop(0,'#0a2136a0');g.addColorStop(.45,'#0a213610');g.addColorStop(1,'#0a2136b0');c.fillStyle=g;c.fillRect(0,0,W,H)
+  let logo=host.picture?.('logo'),top=inT+(H-inT)*(compact()?.24:.24)
+  if(logo){let w=min(W*.84,440,(compact()?H*.38:9e9)*logo.width/logo.height),h=w*logo.height/logo.width;c.drawImage(logo,(W-w)/2,top-h/2,w,h)}
+  else label('FORGE 風の開拓地',W/2,top,34,gold,'center')
+  label('切る・くっつけるで、何でも作れる世界',W/2,top+(compact()?74:min(W*.84,440)*.27+22),14,paper,'center')
+  let w=min(290,W-60),y=base()-(compact()?112:182)
+  btn(resumed?'つづきから':'はじめる',(W-w)/2,y,w,56,()=>open_(''),true,18);btn('設定',(W-w)/2,y+66,w/2-4,40,()=>{back='title';open_('settings')});btn('遊び方',W/2+4,y+66,w/2-4,40,()=>{back='title';open_('help')})
+ }
+ const pages={pause,settings,help,book,confirm:confirm_,title}
+
+ function frame(dt){
+  time+=dt;hit=[];shake*=exp(-dt*6)
+  let m=sim.mode
+  if(!page){
+   back=''
+   sim.step(dt,{up:keys.w||keys.up,down:keys.s||keys.down,left:keys.a||keys.left,right:keys.d||keys.right,run:keys.shift||keys.run,jump:keys[' ']||keys.jump})
+   if(keys.swing)sim.strike()
+   if(time>saveAt){save();saveAt=time+5}
+   if(sim.me.ground&&sim.me.speed>1){bob+=dt*sim.me.speed*1.7;if(floor(bob/PI)!==stepAt){stepAt=floor(bob/PI);audio?.play('step')}}
+  }
+  let ghost=!page&&m.join?sim.pose():null,plan=!page&&sim.hand.b&&!m.join&&!sim.swing()?sim.plan(sim.aim()):null
+  let eye=sim.eye(),yaw=sim.me.yaw,pitch=sim.me.pitch,lift=set.shake&&!page?sin(bob)*.028*min(1,sim.me.speed/4):0
+  if(page==='title'){yaw=.35+sin(time*.05)*.25;pitch=.03;eye=[0,sim.land.height(0,4)+2.6,4]}
+  view.draw({eye:add(eye,[0,lift,0]),yaw:yaw+sin(time*61)*shake*.012,pitch:pitch+sin(time*53)*shake*.014,fov:fov()},page&&page!=='title'?0:dt,{realDt:dt,ghost,plan,planBody:sim.aim()?.b,play:page!=='title',budget:wait?6:1})
+  wait=max(0,wait-dt)
+  audio?.update({battle:0,speed:page?0:sim.me.speed,engine:false,air:false})
+  c.clearRect(0,0,W,H)
+  if(page)pages[page]?.();else hud(ghost,plan)
+  messages=messages.filter(e=>time<e.end)
+  if(messages.length&&page!=='title'){
+   let t=messages.at(-1).msg,from=0,to=W;if(!page&&compact()){from=inL+150;to=right()-150}
+   let lines=wrap(t,min(330,to-from-40),13),w=max(...lines.map(l=>measureText(l,13)))+30,h=16+lines.length*18,y=page?base()-h-8:compact()?base()-h-8:H/2-120-h/2,mid=(from+to)/2
+   rect(mid-w/2,y,w,h,'#0b2034ee',15,'#7be6d355');lines.forEach((l,i)=>label(l,mid,y+17+i*18,13,mint,'center',w-14))
+  }
+ }
+ // ---- input. down/move/up take visible pixels
+ function look(dx,dy,k){sim.me.yaw+=dx*k*(set.flipX?-1:1);sim.me.pitch=clip(sim.me.pitch+dy*k*(set.flipY?-1:1),-1.45,1.45)}
+ function down(id,x,y){
+  audio?.unlock();x/=fitK;y/=fitK
+  let b=hit.slice().reverse().find(q=>x>=q.x&&x<q.x+q.w&&y>=q.y&&y<q.y+q.h)
+  if(b&&typeof b.fn==='function'){if(page)messages=[];audio?.play('click');b.fn();return true}
+  if(page)return true
+  let type=b?.fn||'look';touches.set(id,{type,x,y,x0:x,y0:y,t:time,dx:0,dy:0})
+  if(type==='swing'||type==='jump')keys[type]=1
+  if(type==='joy')move(id,x*fitK,y*fitK)
+  return !!b
+ }
+ function move(id,x,y){
+  x/=fitK;y/=fitK
+  let p=touches.get(id);if(!p)return
+  if(p.type==='joy'){
+   let dx=(x-inL-82)/42,dy=(y-base()+86)/42,l=max(1,hypot(dx,dy));dx/=l;dy/=l
+   p.dx=dx;p.dy=dy;keys.left=max(0,-dx);keys.right=max(0,dx);keys.up=max(0,-dy);keys.down=max(0,dy);keys.run=l>1.35?1:0
+  }else if(p.type==='look'){
+   // The picture follows the finger.
+   if(hypot(x-p.x0,y-p.y0)>7)p.moved=true
+   if(p.moved)look(-(x-p.x),y-p.y,.0052)
+  }
+  p.x=x;p.y=y
+ }
+ function up(id){
+  let p=touches.get(id);if(!p)return
+  if(p.type==='joy')keys.left=keys.right=keys.up=keys.down=keys.run=0
+  if(p.type==='swing'||p.type==='jump')keys[p.type]=0
+  if(p.type==='look'&&!p.moved&&time-p.t<.35&&!page&&host.touch&&!sim.hand.b)sim.grab(ray(p.x0,p.y0))
+  touches.delete(id)
+ }
+ function click(button){
+  if(page)return
+  if(button===2){sim.mode.join?sim.mode.join=false:sim.put();return}
+  if(!sim.hand.b)sim.grab();else if(sim.mode.join)sim.join();else keys.swing=1
+ }
+ function press(k,on){
+  k=k.toLowerCase().replace('arrow','');keys[k]=on?1:0
+  if(!on)return
+  audio?.unlock()
+  if(page==='title'){if(k==='enter')open_('');return}
+  if(k==='escape')return open_(page?'':'pause')
+  if(k==='b')return open_(page?'':'book')
+  if(page)return
+  let m=sim.mode
+  if(k==='e'){if(sim.hand.b){m.join=!m.join;m.turn=qId}else sim.grab()}
+  if(k==='q')sim.put(true)
+  if(k==='c')m.cut=1-m.cut
+  if(k==='x')sim.detach()
+  if(k==='z')sim.undo()
+  if(m.join){if(k==='r')sim.turn('y');if(k==='t')sim.turn('x');if(k==='g')sim.turn('z');if(k==='v')m.snap=!m.snap}
+ }
+ resize(canvas.width,canvas.height)
+ return {resize,frame,down,move,up,click,look,press,save,reset,sim:()=>sim,buttons:()=>hit,settings:()=>set,page:()=>page,open:open_,project,release:()=>{keys.swing=0}}
+}
+
+// ---- browser side
+function chestOpen(){
+ // Everything is kept in IndexedDB: one record per changed chunk plus one for the player.
+ return new Promise((yes,no)=>{let r=indexedDB.open('forge-sandbox',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>yes(r.result);r.onerror=()=>no(r.error)})
+}
+const chestDo=(db,mode,fn)=>new Promise((yes,no)=>{let t=db.transaction('kv',mode),r=fn(t.objectStore('kv'));t.oncomplete=()=>yes(r?.result);t.onerror=t.onabort=()=>no(t.error)})
+async function launchPlay(canvas){
+ const make=(w,h)=>{let c=document.createElement('canvas');c.width=w;c.height=h;return c}
+ const files=typeof assetFiles==='undefined'?[]:assetFiles,pictures={}
+ for(let f of files)if(f.startsWith('logo')){let i=new Image();i.onload=()=>pictures.logo=i;i.src=assetData[f]||'assets/'+f}
+ const stage=document.createElement('canvas');canvas.before(stage)
+ stage.style.cssText='position:fixed;left:0;top:0;touch-action:none'
+ canvas.style.cssText='position:fixed;left:0;top:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none'
+ const note=(...lines)=>{
+  canvas.width=innerWidth;canvas.height=innerHeight;canvas.style.width=innerWidth+'px';canvas.style.height=innerHeight+'px'
+  let c=canvas.getContext('2d');c.fillStyle='#fff';c.font='15px system-ui';c.textAlign='center';lines.forEach((t,i)=>c.fillText(t,innerWidth/2,innerHeight/2+i*26-12,innerWidth-20))
+ }
+ note('読み込み中…')
+ let view
+ try{view=sceneView(stage,{files,base:'assets/'})}
+ catch(e){console.log(e);return note('この端末のブラウザでは3D表示（WebGL）を開始できません。','別のブラウザか、URLの末尾に ?bench=1 を付けた精密工作モードをお使いください。')}
+ try{await RAPIER.init()}catch(e){console.log(e);return note('物理演算を開始できませんでした。','ブラウザを最新版にするか、再読み込みしてください。')}
+ let db=null,saved=null,kept={}
+ try{
+  db=await chestOpen()
+  let [k,v]=await Promise.all([chestDo(db,'readonly',s=>s.getAllKeys()),chestDo(db,'readonly',s=>s.getAll())])
+  saved={chunks:{}};k.forEach((x,i)=>{if(x==='meta')saved.meta=v[i];else saved.chunks[x.slice(2)]=v[i]})
+  if(!saved.meta)saved=null
+ }catch(e){console.log(e)}
+ try{kept=JSON.parse(localStorage.getItem('forge-sandbox-settings')||'{}')}catch{}
+ const audio=soundKit(),locked=()=>document.pointerLockElement===canvas
+ const host={view,audio,title:true,canvas:make,dpr:devicePixelRatio,saved,settings:kept,seed:Math.floor(Math.random()*1e6)+1,locked,
+  touch:matchMedia('(pointer: coarse)').matches||innerWidth<700||location.search.includes('touch=1'),
+  picture:n=>pictures[n],unlock:()=>{if(locked())document.exitPointerLock()},
+  keep:s=>{try{localStorage.setItem('forge-sandbox-settings',JSON.stringify(s))}catch{}},
+  save:p=>db?chestDo(db,'readwrite',s=>{for(let k in p.chunks)s.put(p.chunks[k],'c:'+k);s.put(p.meta,'meta')}):Promise.reject(),
+  wipe:()=>db&&chestDo(db,'readwrite',s=>s.clear()).catch(()=>{}),bench:()=>location.search='bench=1'}
+ let app
+ try{app=play(canvas,host,RAPIER)}
+ catch(e){
+  // A damaged save must not lock the player out; it is left in place and a fresh world is shown.
+  console.log(e);host.saved=null;host.save=()=>Promise.reject();app=play(canvas,host,RAPIER)
+ }
+ let last=performance.now()
+ fitScreen([stage,canvas],(w,h,inset)=>app.resize(w,h,inset))
+ canvas.onpointerdown=e=>{
+  e.preventDefault()
+  if(locked())return app.click(e.button)
+  try{canvas.setPointerCapture(e.pointerId)}catch{}
+  let used=app.down(e.pointerId,e.clientX,e.clientY)
+  if(e.pointerType==='mouse'&&!host.touch&&!used&&!app.page())try{canvas.requestPointerLock()?.catch?.(()=>{})}catch{}
+ }
+ canvas.onpointermove=e=>{if(locked())app.look(e.movementX,-e.movementY,.0024);else app.move(e.pointerId,e.clientX,e.clientY)}
+ canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{app.release();app.up(e.pointerId)}
+ // The browser itself takes Escape to free the mouse; show the menu then.
+ document.addEventListener('pointerlockchange',()=>{if(!locked()&&!app.page()){app.reset();app.open('pause')}})
+ canvas.oncontextmenu=e=>e.preventDefault()
+ const keyName=e=>/^Key[A-Z]$/.test(e.code)?e.code.slice(3):e.code==='Space'?' ':e.code.startsWith('Shift')?'shift':e.key
+ window.onkeydown=e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;if(!e.repeat)app.press(keyName(e),true);if(e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault()}
+ window.onkeyup=e=>app.press(keyName(e),false)
+ window.onblur=()=>{app.reset();app.save()}
+ window.onpagehide=()=>app.save()
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){app.save();audio.suspend()}else audio.unlock()})
+ function update(t){app.frame(min(.1,max(0,(t-last)/1000)));last=t;requestAnimationFrame(update)}
+ requestAnimationFrame(update)
+}

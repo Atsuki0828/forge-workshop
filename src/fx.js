@@ -49,6 +49,7 @@ function fxKit(T,scene,textures){
   }
  }
  const api={
+  scraps,
   explosion(p,k=1){
    burst(glow,1,p,0,{color:0xfff1c2,size:7*k,end:11*k,life:.18,alpha:1})
    burst(glow,16,p,7*k,{color:0xff9a2a,size:2.2*k,end:.4,life:.45,drag:3})
@@ -58,16 +59,16 @@ function fxKit(T,scene,textures){
    scraps(p,14,[0xd8483a,0x2b2136,0xf2a23c],7*k,.24*k)
    ring(p,11*k,0xffb45c)
   },
-  dust(p,color,speed){
-   emit(smoke,{x:p[0]+rnd(-.25,.25),y:p[1]+.15,z:p[2]+rnd(-.25,.25),vx:rnd(-.6,.6),vy:rnd(.5,1.4),vz:rnd(-.6,.6),color,size:rnd(.5,.9),end:rnd(1.8,2.6),life:rnd(.55,.95),alpha:min(.55,.18+speed*.025),drag:1.6})
+  dust(p,color,speed,k=1){
+   emit(smoke,{x:p[0]+rnd(-.25,.25)*k,y:p[1]+.15*k,z:p[2]+rnd(-.25,.25)*k,vx:rnd(-.6,.6)*k,vy:rnd(.5,1.4)*k,vz:rnd(-.6,.6)*k,color,size:rnd(.5,.9)*k,end:rnd(1.8,2.6)*k,life:rnd(.55,.95),alpha:min(.55,.18+speed*.025),drag:1.6})
   },
   muzzle(p,dir){
    burst(glow,1,p,0,{color:0x8ffcf4,size:1.9,end:.5,life:.09})
    for(let i=0;i<6;i++)emit(spark,{x:p[0],y:p[1],z:p[2],vx:dir[0]*rnd(5,13)+rnd(-2,2),vy:rnd(-1,2),vz:dir[2]*rnd(5,13)+rnd(-2,2),color:0xbffff8,size:.28,end:.04,life:.18})
   },
   trail(p,color){emit(glow,{x:p[0],y:p[1],z:p[2],color,size:.7,end:.1,life:.16,alpha:.8,drag:0})},
-  hit(p,color=0xffd27a){
-   burst(spark,12,p,7,{color,size:.36,end:.04,life:.3,g:9});burst(glow,1,p,0,{color,size:2,end:.4,life:.12})
+  hit(p,color=0xffd27a,k=1){
+   burst(spark,12,p,7*k,{color,size:.36*k,end:.04*k,life:.3,g:9});burst(glow,1,p,0,{color,size:2*k,end:.4*k,life:.12})
   },
   collect(p,color){
    burst(spark,18,p,5,{color,size:.45,end:.05,life:.7,g:-2,drag:2.5})

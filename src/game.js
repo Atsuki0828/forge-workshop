@@ -848,7 +848,8 @@ function game(canvas,host){
 }
 if(typeof document!=='undefined'&&!new URLSearchParams(location.search).has('bench')){
  document.title='FORGE | 風の開拓地'
- launchAdventure(document.getElementById('screen'))
+ let screen=document.getElementById('screen')
+ if(new URLSearchParams(location.search).get('old')==='1')launchAdventure(screen);else launchPlay(screen)
 }else if(typeof document!=='undefined'){
  const canvas=document.getElementById('screen')
  function createCanvas(w,h){let c=document.createElement('canvas');c.width=w;c.height=h;return c}
