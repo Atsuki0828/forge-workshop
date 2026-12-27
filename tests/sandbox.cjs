@@ -51,7 +51,13 @@ const {sandbox,sub,norm,add,mul,qRot,LEAF}=api
  s.warp(home);run(.3)
  // Blueprint: rebuilt from loose material, total matter kept.
  assert.ok(s.register('石斧'));s.put();run(.5)
- let before=sum(s);s.build(0);console.log('  blueprint:',log.filter(e=>e[0]==='say').at(-1)?.[1]||'built',before.toFixed(1),(sum(s)+(s.hand.b?.mass||0)).toFixed(1))
+ s.book.push({...s.book[0],need:{1:.0004,0:.0006}}) // less than what lies around: the rest must stay in the world
+ let axeNow=[...s.bodies.values()].find(b=>b.pieces.length===2&&!b.fixed);near(axeNow,1.2);look(axeNow.p);run(.1)
+ if(!s.hand.b)s.grab();s.put();run(.3)
+ let all=()=>[...s.bodies.values(),...[...s.chunks.values()].flatMap(c=>c.wild)].reduce((a,b)=>a+b.mass,0),logs=[...s.bodies.values()].filter(b=>!b.fixed&&b.pieces.length===1).length
+ s.warp([0,s.land.height(0,-7)+.05,-7]);run(.3);let have=s.stock(),before=all();assert.ok(have[0]>.0006&&have[1]>.0004,'loose wood and stone near the start '+JSON.stringify(have))
+ s.build(1);assert.ok(s.hand.b,'built into the hand');let used=.0004*2500+.0006*550;assert.ok(Math.abs(before-all()-used)<.05,'only the needed matter is used '+[before-all(),used])
+ run(.5);for(let b of s.bodies.values())assert.ok(b.p.every(isFinite))
  let t=performance.now();run(3,{up:1});console.log('  step ms',((performance.now()-t)/180).toFixed(2))
  console.log('Sandbox: walking, grabbing, joining, undo, axe, felling, saving, streaming and far origin OK; axe hits '+hits)
 })().catch(e=>{console.error(e);process.exit(1)})
