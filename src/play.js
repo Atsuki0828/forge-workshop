@@ -222,10 +222,16 @@ function play(canvas,host,R){
   if(!host.touch&&W>900&&!compact()){let t='W S 前後 ・ A D 左右 ・ Space 上昇 ・ F 降りる ・ R 起こす',ww=measureText(t,12)+28;rect(L+10,D-42,ww,30,'#0d2436b8',15);label(t,L+24,D-27,12)}
  }
  const kg=m=>(m<1?m.toFixed(2):m<20?m.toFixed(1):round(m))+' kg'
+ // What a loose object would be called once picked up; worked out once per shape.
+ const calls=new WeakMap(),callOf=b=>{
+  if(b.fixed||b.mob||b.pieces.length<2||b.pieces.length>9||b.mass>40)return ''
+  let k=calls.get(b);if(k?.n!==b.pieces.length||k.m!==b.mass){let t=takeHold(b);k={n:b.pieces.length,m:b.mass,t:toolName(b,toolStats(b,t.grip,t.u,t.handle))};calls.set(b,k)}
+  return k.t
+ }
  const nameOf=b=>{
   let v=recipe(b),l=Object.keys(v).sort((a,b_)=>v[b_]*matterList[b_].rho-v[a]*matterList[a].rho).filter(m=>+m!==LEAF||b.pieces.length===1),tree=b.pieces.some(q=>q.m===LEAF)&&b.pieces.length>1
   if(b.mob==='drone')return '古代ドローン';if(b.mob==='robot')return '古代ロボット';if(b.fumarole)return '噴気孔（熱源）'
-  if(b===sim.hand.b){let n=toolName(b,sim.hand.stats);if(n)return n}
+  if(b===sim.hand.b){let n=toolName(b,sim.hand.stats);if(n)return n}else if(!tree){let n=callOf(b);if(n)return n}
   return tree?(b.fixed?'生えている木':'倒れた木'):(l.length>3?l.slice(0,2).map(m=>matterList[m].name).join('＋')+' ほか':l.map(m=>matterList[m].name).join('＋'))+(b.pieces.length>1?'（'+b.pieces.length+'部品）':'')
  }
  function hud(ghost,plan){

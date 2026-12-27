@@ -274,7 +274,7 @@ function toolStats(b,grip,u,handle=-1){
 }
 // An everyday name for a made tool, from its shape alone.
 function toolName(b,s){
- if(b.pieces.length<2||b.pieces.length>9||!s||s.handle<0||b.mass>26||b.pieces.some(q=>isDev(q.m)||q.r))return ''
+ if(b.pieces.length<2||b.pieces.length>9||!s||s.handle<0||b.mass>40||b.pieces.some(q=>isDev(q.m)||q.r))return ''
  let q=b.pieces[s.piece];if(s.piece===s.handle)return ''
  let ax=longAxis(q.f),along=abs(dot(ax.axis,s.u)),mat={1:'石',2:'赤鉄鉱の',3:'黄鉄鉱の',4:'鉄',11:'ガラスの',10:'レンガの',0:'木'}[q.m];if(!mat)return ''
  if(s.thrust)return mat+(s.reach>.95?'槍':'短剣')
