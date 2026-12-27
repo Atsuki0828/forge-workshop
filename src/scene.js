@@ -15,14 +15,14 @@ function sceneView(canvas,options={}){
  Object.assign(sun.shadow.camera,{left:-26,right:26,top:26,bottom:-26,near:1,far:140})
  sun.shadow.bias=-.0004;sun.shadow.normalBias=.04
  scene.add(hemi,sun,sun.target)
- const skyU={top:{value:C(0x3f8fd8)},horizon:{value:C(HAZE)},sunDir:{value:sunDir},map:{value:null},mapOn:{value:0},day:{value:1},space:{value:0}}
+ const skyU={top:{value:C(0x3f8fd8)},horizon:{value:C(HAZE)},sunDir:{value:sunDir},map:{value:null},mapOn:{value:0},day:{value:1},dusk:{value:0},space:{value:0}}
  const sky=new T.Mesh(new T.SphereGeometry(1400,32,16),new T.ShaderMaterial({uniforms:skyU,side:T.BackSide,depthWrite:false,fog:false,
   vertexShader:'varying vec3 d;void main(){d=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-  fragmentShader:`uniform vec3 top,horizon,sunDir;uniform sampler2D map;uniform float mapOn,day,space;varying vec3 d;
+  fragmentShader:`uniform vec3 top,horizon,sunDir;uniform sampler2D map;uniform float mapOn,day,dusk,space;varying vec3 d;
   float star(vec3 p){vec3 q=floor(p*150.);float r=fract(sin(dot(q,vec3(12.9,78.2,37.7)))*43758.5);return r>.9975?(r-.9975)*400.:0.;}
   void main(){vec3 n=normalize(d);float h=max(n.y,0.);vec3 c=mix(horizon,top,pow(h,.55));
   if(mapOn>.5){vec2 q=n.xz/(n.y+.35)*.42;vec3 t=texture2D(map,q).rgb;c=mix(c,t,smoothstep(.04,.3,h)*.85);}
-  c=mix(c*vec3(.05,.08,.17),c,day);c=mix(c,vec3(.004,.006,.018),space);c+=vec3(star(n))*max(space,(1.-day)*step(0.,n.y));
+  c=mix(c,mix(vec3(1.,.42,.16),vec3(.62,.3,.42),smoothstep(0.,.34,h)),dusk*(1.-smoothstep(.05,.62,h))*(.45+.5*max(dot(normalize(vec3(n.x,0.,n.z)),normalize(vec3(sunDir.x,0.,sunDir.z))),0.)));c=mix(c*vec3(.035,.055,.13),c,day);c=mix(c,vec3(.004,.006,.018),space);c+=vec3(star(n))*max(space,(1.-day)*step(0.,n.y));
   float s=max(dot(n,sunDir),0.);c+=vec3(1.,.85,.55)*(pow(s,700.)*1.6+pow(s,12.)*.14)*max(day,space);
   gl_FragColor=vec4(c,1.);
   #include <colorspace_fragment>
@@ -49,14 +49,14 @@ function sceneView(canvas,options={}){
   }
  }
 
- const black=C(0x010208),farDim=[];far.traverse(m=>{if(m.material)farDim.push(m.material)})
+ const black=C(0x010208),ember=C(0xff8a4a),farDim=[];far.traverse(m=>{if(m.material)farDim.push(m.material)})
  // ---- ground
  const waterU={time:{value:0},map:{value:null},on:{value:0}}
  const names=['ground_grass','ground_sand','ground_frost','ground_moss','ground_vent','ground_rock','ground_dirt']
  const plain=[0x9cc95a,0xe0b26a,0xdfeaf0,0x66a37c,0x5a4a48,0x8d97a3,0xbd9868].map(C),uniforms={}
  names.forEach((n,i)=>{uniforms['k'+i]={value:plain[i].clone()};uniforms['g'+i]={value:textures.get(n==='ground_vent'?'ground_rock':n)}
   if(n==='ground_vent')textures.load(n,img=>{let t=textures.texture(img);uniforms.g4.value=t;uniforms.k4.value.setScalar(.72)})
-  else textures.get(n,()=>uniforms['k'+i].value.setScalar(n==='ground_frost'?1.08:n==='ground_dirt'?1.25:n==='ground_rock'?1.4:1.05))})
+  else textures.get(n,()=>uniforms['k'+i].value.setScalar(n==='ground_frost'?1.42:n==='ground_dirt'?1.25:n==='ground_rock'?1.4:1.05))})
  const groundMat=new T.MeshLambertMaterial()
  groundMat.onBeforeCompile=s=>{
   Object.assign(s.uniforms,uniforms,{gT:waterU.time})
@@ -73,6 +73,8 @@ function sceneView(canvas,options={}){
    float foam=smoothstep(.075,.0,abs(vP.y-tide))*(.55+.45*sin(vP.x*3.1+sin(vP.z*2.3)*2.+gT*.7));
    c=mix(c,vec3(.86,.96,.97),clamp(foam,0.,1.)*.75*near_);
    diffuseColor.rgb=c;`)
+  // Cracks in the vent fields glow by themselves.
+  s.fragmentShader=s.fragmentShader.replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\nif(vE.x>.02){vec3 lava=texture2D(g4,vP.xz/4.).rgb;totalEmissiveRadiance+=vec3(1.,.36,.07)*smoothstep(.16,.6,lava.r-lava.b)*vE.x*(1.05+.35*sin(gT*1.3+vP.x*.4+vP.z*.3));}')
  }
  const ease=(a,b,x)=>{let t=clip((x-a)/(b-a),0,1);return t*t*(3-2*t)}
  function paint(x,z,h,steep){
@@ -383,6 +385,19 @@ function sceneView(canvas,options={}){
   let palm=wand?at:add(at,mul(z,min(.12,heldSize*.7)))
   return {q:Qw,p:sub(grip,qRot(Qw,sim.hand.grip)),bulky,arm:{p:add(cam.eye,qRot(cq,palm)),q:qMul(cq,qBasis(x,cross(z,x),z))}}
  }
+ // What hangs in the air of each climate.
+ let moteAt=0
+ function motes(dt){
+  if(!dt||!set.dust||(moteAt-=dt)>0)return
+  moteAt=.055
+  let m=sim.me.p,c=sim.land.climate(m[0],m[2]),day=sim.daylight(),a=Math.random()*6.28,d=2+Math.random()*13,x=m[0]+cos(a)*d,z=m[2]+sin(a)*d,y=sim.land.height(x,z)
+  if(m[1]>y+45)return
+  if(Math.random()<c[2])for(let i=0;i<3;i++)fx.mote(local([x+Math.random()*6-3,m[1]+3+Math.random()*4,z+Math.random()*6-3]),0xffffff,.045,[.5,-1.25,.2],4.2,.9)
+  else if(Math.random()<c[4]*.7)fx.mote(local([x,y+.1,z]),0xff8a3a,.05,[.15,.9,.1],2.6,1)
+  else if(day<.35&&Math.random()<(c[0]+c[3])*.16)fx.mote(local([x,max(0,y)+.5+Math.random()*1.4,z]),0xd8ff7a,.075,[Math.random()*.4-.2,.12,Math.random()*.4-.2],3.4,1)
+  else if(Math.random()<c[1]*.3)fx.mote(local([x,y+.2,z]),0xf0cf94,.06,[2.4,.12,.7],2.2,.5)
+  else if(day>.5&&Math.random()<c[3]*.1)fx.mote(local([x,y+3+Math.random()*2,z]),0x9ccf5a,.08,[.35,-.6,.2],5,.9)
+ }
  function followLook(dt){
   let l=[sim.me.yaw,sim.me.pitch];if(lastLook&&dt){let k=min(1,dt*9);sway=[sway[0]*(1-k)-clip((l[0]-lastLook[0])/dt,-6,6)*.0016,sway[1]*(1-k)-clip((l[1]-lastLook[1])/dt,-6,6)*.0014]}
   lastLook=l
@@ -482,8 +497,8 @@ function sceneView(canvas,options={}){
   sun.target.position.set(sx,sim.me.p[1],sz);sun.position.copy(sun.target.position).addScaledVector(sunDir,70)
   let gy=sim.land.height(-15,-24);tower.position.set(-15-base_[0],gy,-24-base_[2]);rotor.position.set(-15-base_[0],gy+9,-23-base_[2]);rotor.rotation.z+=dt*.8
 
-  let day=sim.daylight(),alt=clip((cam.eye[1]-260)/700,0,1),gloom=.13+.87*day
-  skyU.day.value=day;skyU.space.value=alt;hemi.intensity=1.7*(.2+.8*day);sun.intensity=2.5*(.08+.92*day);scene.fog.color.set(HAZE).multiplyScalar(gloom).lerp(black,alt);scene.fog.near=110+alt*900;scene.fog.far=640+alt*900;far.visible=alt<.35;farDim.forEach(m=>m.color.setScalar(gloom))
+  let day=sim.daylight(),alt=clip((cam.eye[1]-260)/700,0,1),gloom=.045+.955*day**1.5,dusk=clip(4.4*day*(1-day)-.1,0,1)
+  skyU.day.value=day;skyU.dusk.value=dusk*(1-alt);sun.color.set(0xfff0d2).lerp(ember,dusk*.75);skyU.space.value=alt;hemi.intensity=1.7*(.2+.8*day);sun.intensity=2.5*(.08+.92*day);scene.fog.color.set(HAZE).lerp(ember,dusk*.45).multiplyScalar(gloom).lerp(black,alt);scene.fog.near=110+alt*900;scene.fog.far=640+alt*900;far.visible=alt<.35;farDim.forEach(m=>m.color.setScalar(gloom))
   live.clear()
   for(let b of sim.bodies.values()){
    if(!b.rb)continue
@@ -494,7 +509,7 @@ function sceneView(canvas,options={}){
     if(b.mob==='slime'){let v=k.rb.linvel().y,s=1+clip(v*.05,-.22,.25);m.scale.set(1/sqrt(s),s,1/sqrt(s))}})
   }
   for(let [id,e] of loose)if(!live.has(id)){toss(e);loose.delete(id)}
-  effects(dt);seated(dt)
+  effects(dt);seated(dt);motes(dt)
   let b=sim.hand.b
   if(heldFor!==b||b&&heldRev!==(b.rev||0)){heldRev=b?.rev||0;if(heldMesh){scene.remove(heldMesh);heldMesh.geometry.dispose()}heldMesh=b?meshOf(b):null;if(heldMesh)heldMesh.frustumCulled=false;heldFor=b}
   glove.visible=false;followLook(dt)

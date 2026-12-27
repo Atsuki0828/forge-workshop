@@ -148,7 +148,7 @@ function play(canvas,host,R){
   rect(x,y,w,24,'#0d2436b8',12);c.save();c.translate(x+15,y+12);c.rotate(a);c.fillStyle='#8fd8ff';c.beginPath();c.moveTo(0,-7);c.lineTo(5,5);c.lineTo(0,2.5);c.lineTo(-5,5);c.fill();c.restore();label(t,x+27,y+12,11.5,'#cfeaff');return 30
  }
  // A small flat-shaded picture of a thing, for the pouch and the blueprints.
- const thumbs=new WeakMap()
+ const thumbs=new WeakMap(),devTint={18:0x8b9ab3,19:0xe0553f,20:0x4a90d0,21:0x3fa86c,22:0x2f58b8,23:0xeee6d2,24:0x7a66c8,25:0xffd978,26:0xf5923b,27:0xe8dcc4,28:0xb83450,29:0x4a5868,30:0x97a4b0}
  function thumb(s,x,y,w){
   if(!host.canvas)return
   let cv=thumbs.get(s)
@@ -156,7 +156,7 @@ function play(canvas,host,R){
    cv=host.canvas(96,96);thumbs.set(s,cv);let g=cv.getContext('2d'),b=unpackBody(structuredClone(s)),view_=qMul(qAxis(X,.45),qAxis(Y,.7)),polys=[],lo=[1e9,1e9],hi=[-1e9,-1e9]
    let ax=longAxis(b.pieces.reduce((a,q)=>longAxis(q.f).size>longAxis(a.f).size?q:a,b.pieces[0]).f),tilt=ax.long?(()=>{let d=unit([.62,.78,0]),c=cross(ax.axis,d),k=norm(c),a=Math.atan2(k,dot(ax.axis,d));return k>1e-4?qAxis(mul(c,1/k),a):qId})():view_
    if(ax.long)tilt=qMul(qAxis(unit([.62,.78,0]),.6),tilt)
-   for(let q of b.pieces)for(let {p,k} of q.f){let n=qRot(tilt,faceOut(p));if(n[2]<=0)continue;let v=p.map(a=>qRot(tilt,a));v.forEach(a=>{for(let i of [0,1]){lo[i]=min(lo[i],a[i]);hi[i]=max(hi[i],a[i])}});polys.push([mean(v)[2],v,n,isDev(q.m)?0x7f93a6:(k?matterList[q.m].core:matterList[q.m].skin)[1],q.m])}
+   for(let q of b.pieces)for(let {p,k} of q.f){let n=qRot(tilt,faceOut(p));if(n[2]<=0)continue;let v=p.map(a=>qRot(tilt,a));v.forEach(a=>{for(let i of [0,1]){lo[i]=min(lo[i],a[i]);hi[i]=max(hi[i],a[i])}});polys.push([mean(v)[2],v,n,isDev(q.m)?devTint[q.m]:(k?matterList[q.m].core:matterList[q.m].skin)[1],q.m])}
    polys.sort((a,b)=>a[0]-b[0]);let size=max(hi[0]-lo[0],hi[1]-lo[1],.01),k=84/size,base={0:[.72,.52,.4],1:[.75,.78,.82]}
    for(let [,v,n,hex,m] of polys){
     let l=.55+.5*max(0,n[0]*-.35+n[1]*.7+n[2]*.55),t=base[m]||[1,1,1],c3=[hex>>16&255,hex>>8&255,hex&255].map((u,i)=>round(min(255,u*l*t[i])))
@@ -303,14 +303,15 @@ function play(canvas,host,R){
   list([['ゲームに戻る',()=>open_(''),true],[sim.rules.creative?'通常モードにする':'クリエイティブモードにする',()=>{sim.rules.creative=!sim.rules.creative;sim.me.hp=100;say(sim.rules.creative?'ダメージなし、素材と設計図が無料、ジャンプ長押しで上昇':'通常モードに戻りました');open_('')},sim.rules.creative],[sim.rules.peace?'敵：出ない':'敵：出る',()=>{sim.rules.peace=!sim.rules.peace}],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['地図',()=>open_('map')],['復活地点へ帰る',()=>{sim.warp(sim.homeSpot());wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['セーブの書き出し・読み込み',()=>open_('backup')],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
  }
  function settings(){
-  let [x,y,w,h]=card(420,540),X=x+14,b=w-28,step=(h-52)/10.2
+  let wide=compact(),[x,y,w,h]=card(wide?600:420,540),X=x+14,b=w-28,n=wide?3:2,rows=12/n,step=min(46,(h-(wide?70:52))/(rows+(wide?3.1:4.2)))
   label('設定',x+18,y+26,19);label('重いと感じたら切ってください',x+w-16,y+27,11,muted,'right',w-100)
   const t=(name,key)=>[name+'　'+(set[key]?'ON':'OFF'),()=>applySettings({[key]:set[key]?0:1}),!!set[key]]
-  list([t('爆発','explosion'),t('火・火花・噴射','muzzle'),t('砂ぼこり・煙','dust'),t('画面揺れ','shake'),t('影','shadow'),t('草と花','grass'),t('ヒント','hint'),t('BGM','bgm'),t('効果音','sfx'),t('視点の左右反転','flipX'),t('視点の上下反転','flipY'),['視点の速さ　'+({.6:'遅い',1:'普通',1.6:'速い'}[set.speed]||'普通'),()=>applySettings({speed:set.speed===1?1.6:set.speed===1.6?.6:1})]],X,y+48,b,step*6,2)
-  label('画質（解像度）',X+4,y+48+step*6+8,12,muted)
-  list([['自動','auto'],['高','high'],['軽い','low']].map(([n,v])=>[n,()=>applySettings({quality:v}),set.quality===v]),X,y+48+step*6+20,b,step,3)
-  list([['軽量モード',()=>applySettings(playLight)],['すべてON',()=>applySettings({...playDefault,flipX:set.flipX,flipY:set.flipY,speed:set.speed})]],X,y+48+step*7+24,b,step,2)
-  btn('閉じる',X,y+h-step+2,b,step-10,()=>open_(back==='title'?'title':'pause'))
+  list([t('爆発','explosion'),t('火・火花・噴射','muzzle'),t('砂ぼこり・煙','dust'),t('画面揺れ','shake'),t('影','shadow'),t('草と花','grass'),t('ヒント','hint'),t('BGM','bgm'),t('効果音','sfx'),t('視点の左右反転','flipX'),t('視点の上下反転','flipY'),['視点の速さ　'+({.6:'遅い',1:'普通',1.6:'速い'}[set.speed]||'普通'),()=>applySettings({speed:set.speed===1?1.6:set.speed===1.6?.6:1})]],X,y+(wide?42:48),b,step*rows,n)
+  let y1=y+(wide?42:48)+step*rows
+  label('画質（解像度）',X+4,y1+8,12,muted)
+  list([['自動','auto'],['高','high'],['軽い','low']].map(([n,v])=>[n,()=>applySettings({quality:v}),set.quality===v]),X,y1+20,b,step,3)
+  list([['軽量モード',()=>applySettings(playLight)],['すべてON',()=>applySettings({...playDefault,flipX:set.flipX,flipY:set.flipY,speed:set.speed})]],X,y1+step+22,b,step,2)
+  btn('閉じる',X,y+h-max(34,step)-2,b,max(30,step-8),()=>open_(back==='title'?'title':'pause'))
  }
  function help(){
   let [x,y,w,h]=card(460,520),b=w-46,size=compact()?11:12.5,gap=compact()?14:17
@@ -377,13 +378,14 @@ function play(canvas,host,R){
   else{let by=y+h-78,bw=(w-42)/3;btn('広く',x+14,by,bw,32,more,false,13,span>=480);btn('近く',x+21+bw,by,bw,32,less,false,13,span<=100);btn('ここを復活地点に',x+28+bw*2,by,bw,32,here,false,12);btn('閉じる',x+14,y+h-41,w-28,32,()=>open_(''),true)}
  }
  let shape='block',sheet=0
+ const swatches=new Map(),swatch=(m,k)=>{let key=isDev(m)?m+'':m+k;if(!swatches.has(key))swatches.set(key,packBody(makeBody([stockPiece(m,k)],[],[0,0,0],qId)));return swatches.get(key)}
  function stockPage(){
   let [x,y,w,h]=card(500,580),cols=w>400?4:3,known=matterList.map((_,i)=>i).filter(i=>i!==LEAF&&!isSlime(i)||sim.found.has(i)),small=h<360,rows=max(1,floor((h-(small?150:190))/44)),per=rows*cols,n=Math.ceil(known.length/per);sheet=min(sheet,n-1)
   label('素材を出す',x+18,y+26,18);label('形',x+18,y+(small?50:56),12,muted)
   let kinds=[['角材','block'],['板','plate'],['柱','beam'],['車輪','wheel'],['翼','wing'],['塊','big'],['薄板','sheet']],bw=(w-28-5*6)/7
   kinds.forEach(([t,k],i)=>btn(t,x+14+i*(bw+5),y+(small?60:68),bw,34,()=>{shape=k},shape===k,12))
   let top=y+(small?102:114),cw=(w-28-(cols-1)*6)/cols
-  known.slice(sheet*per,sheet*per+per).forEach((m,i)=>{let got=sim.found.has(m);btn(matterList[m].name,x+14+(i%cols)*(cw+6),top+floor(i/cols)*44,cw,38,()=>{if(sim.spawn(m,shape))open_('')},false,12.5)})
+  known.slice(sheet*per,sheet*per+per).forEach((m,i)=>{let got=sim.found.has(m);btn(matterList[m].name,x+14+(i%cols)*(cw+6),top+floor(i/cols)*44,cw,38,()=>{if(sim.spawn(m,shape))open_('')},false,1);let bx=x+14+(i%cols)*(cw+6),by=top+floor(i/cols)*44;thumb(swatch(m,shape),bx+4,by+4,30);label(matterList[m].name,bx+38,by+19,12,paper,'left',cw-44)})
   if(n>1){btn('‹',x+14,y+h-46,50,36,()=>{sheet=(sheet+n-1)%n});btn('›',x+w-64,y+h-46,50,36,()=>{sheet=(sheet+1)%n});btn('閉じる',x+72,y+h-46,w-144,36,()=>open_(''),true)}
   else btn('閉じる',x+14,y+h-46,w-28,36,()=>open_(''),true)
  }
@@ -404,7 +406,7 @@ function play(canvas,host,R){
   let logo=host.picture?.('logo'),top=inT+(H-inT)*(compact()?.24:.24)
   if(logo){let w=min(W*.84,440,(compact()?H*.38:9e9)*logo.width/logo.height),h=w*logo.height/logo.width;c.drawImage(logo,(W-w)/2,top-h/2,w,h)}
   else label('FORGE 風の開拓地',W/2,top,34,gold,'center')
-  label('切る・くっつけるで、何でも作れる世界',W/2,top+(compact()?74:min(W*.84,440)*.27+22),14,paper,'center')
+  label('切る・くっつける・熱する。何でも作れる世界',W/2,top+(compact()?74:min(W*.84,440)*.27+22),14,paper,'center')
   let w=min(290,W-60),y=base()-(compact()?112:182)
   btn(resumed?'つづきから':'はじめる',(W-w)/2,y,w,56,()=>open_(''),true,18);btn('設定',(W-w)/2,y+66,w/2-4,40,()=>{back='title';open_('settings')});btn('遊び方',W/2+4,y+66,w/2-4,40,()=>{back='title';open_('help')})
  }

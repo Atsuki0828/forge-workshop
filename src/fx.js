@@ -50,6 +50,7 @@ function fxKit(T,scene,textures){
  }
  const api={
   scraps,
+  mote(p,color,size,v,life,alpha){emit(glow,{x:p[0],y:p[1],z:p[2],vx:v[0],vy:v[1],vz:v[2],color,size,end:size*.8,life,alpha,drag:0})},
   fire(p,r){
    emit(glow,{x:p[0]+rnd(-r,r)*.6,y:p[1]+rnd(0,r*.5),z:p[2]+rnd(-r,r)*.6,vy:rnd(.7,1.6),color:Math.random()<.4?0xffc24a:0xff6a1c,size:r*rnd(1,1.9),end:r*.2,life:rnd(.3,.6),alpha:.75,drag:.6})
    if(Math.random()<.12)emit(spark,{x:p[0],y:p[1]+r*.5,z:p[2],vx:rnd(-.6,.6),vy:rnd(1,2.6),vz:rnd(-.6,.6),color:0xffb347,size:.03,end:.01,life:rnd(.5,1.1)})

@@ -256,7 +256,7 @@ function machines(S){
   if(b.pieces.some(q=>q.m===ROCKET&&(q.mo||0)!==6)&&(rules.creative||b.pieces.some(q=>q.m===ROCKET&&q.e>0)))return ''
   let turn=b.joints.map(j=>b.pieces[j.dev]),mot=b.pieces.filter(q=>q.m===MOTOR&&q.mo!==7),eng=b.pieces.filter(q=>q.m===ENGINE),slime=b.slimes.length
   if(b.isle.some(k=>k.fixed))return '地面に固定されています。「切り離す」で外してください'
-  if(!mot.length&&!eng.length)return slime||b.pieces.some(q=>q.m===CORE)?'':b.pieces.some(q=>q.m===ROCKET)?'ロケットの燃料がありません。轟石で叩いて補給':'動力がありません。モーターか熱エンジンを付けてください'
+  if(!mot.length&&!eng.length)return slime||b.pieces.some(q=>q.m===CORE)?'':b.pieces.some(q=>q.m===ROCKET)?'ロケットの燃料がありません。'+matterList[8].name+'を持って叩くと補給できます':'動力がありません。モーターか熱エンジンを付けてください'
   if(!turn.some(q=>q.m!==BEARING))return 'オレンジの面に車輪が付いていません'
   if(mot.length&&!mot.some(q=>q.pw>0)&&!eng.length)return b.pieces.some(q=>q.m===BATTERY||q.m===SOLAR)?(b.pieces.some(q=>q.m===BATTERY&&q.e>0)?'モーターまで電気が届いていません。鉄でつないでください':'電気が切れています。太陽電池で充電してください'):'モーターに電気がありません。バッテリーを鉄でつないでください'
   if(eng.length&&!mot.some(q=>q.pw>0)&&!eng.some(q=>(q.T||0)>S.warmth()+60))return 'エンジンが冷えています。たき火のそばで熱してください'

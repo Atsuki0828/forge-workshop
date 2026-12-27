@@ -1,6 +1,11 @@
 // The sandbox: physics world, the player, things held in the hand, cutting and joining, saving.
 // R is Rapier. Positions are kept in world metres (doubles); the physics runs around a moving origin `o`.
 const REACH=4.2,EYE=1.62,HISTORY=12
+// A ready-cut piece of any material in a chosen form.
+function stockPiece(m,kind){
+ if(isDev(m))return makeDevice(m)
+ return {m,f:{block:()=>block(.32,.32,.32),sheet:()=>block(1,.012,1),plate:()=>block(1.6,.08,.7),beam:()=>block(.14,1.8,.14),wheel:()=>prism(16,.36,.36,.16),wing:()=>block(3,.05,.8),big:()=>block(.9,.9,.9)}[kind]()}
+}
 function sandbox(R,options={}){
  const saved=options.saved||{},meta=saved.meta||{},records=new Map(Object.entries(saved.chunks||{}))
  const land=terra(meta.seed??options.seed??1),world=new R.World({x:0,y:-9.81,z:0})
@@ -514,8 +519,8 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  // ---- blueprints: rebuilt from loose material lying near by
  function spawn(m,kind='block'){
   if(hand.b)return say('先に、手に持っている物を置いてください')
-  let f={block:()=>block(.32,.32,.32),sheet:()=>block(1,.012,1),plate:()=>block(1.6,.08,.7),beam:()=>block(.14,1.8,.14),wheel:()=>prism(16,.36,.36,.16),wing:()=>block(3,.05,.8),big:()=>block(.9,.9,.9)}[kind]
-  let q=isDev(m)?makeDevice(m):{m,f:f()};hold(makeBody([q],[],[0,0,0],qId),O);on('built');return hand.b
+  let q=stockPiece(m,kind)
+  hold(makeBody([q],[],[0,0,0],qId),O);on('built');return hand.b
  }
  function register(name){
   if(!hand.b)return say('登録したい物を手に持ってください')
