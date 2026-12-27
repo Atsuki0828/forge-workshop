@@ -1,0 +1,94 @@
+// All music and effects are synthesised, so there are no sound files to load.
+function soundKit(){
+ let ac,music,sfx,echo,noiseBuf,engine,engineGain,engineFilter,wind,windGain
+ let on={bgm:1,sfx:1},next=0,step=0,battle=0
+ const hz=n=>440*2**((n-69)/12)
+ function unlock(){
+  try{
+   if(!ac){
+    let A=window.AudioContext||window.webkitAudioContext
+    ac=new A()
+    let out=ac.createDynamicsCompressor();out.connect(ac.destination)
+    music=ac.createGain();sfx=ac.createGain();music.gain.value=on.bgm?.3:0;sfx.gain.value=on.sfx?.7:0
+    music.connect(out);sfx.connect(out)
+    let delay=ac.createDelay(1),back=ac.createGain();delay.delayTime.value=.33;back.gain.value=.32
+    delay.connect(back);back.connect(delay);delay.connect(music)
+    echo=ac.createGain();echo.gain.value=.45;echo.connect(delay)
+    noiseBuf=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate)
+    let d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1
+    engine=ac.createOscillator();engine.type='sawtooth';engineFilter=ac.createBiquadFilter();engineFilter.type='lowpass';engineGain=ac.createGain();engineGain.gain.value=0
+    engine.connect(engineFilter);engineFilter.connect(engineGain);engineGain.connect(sfx);engine.start()
+    wind=ac.createBufferSource();wind.buffer=noiseBuf;wind.loop=true
+    let band=ac.createBiquadFilter();band.type='bandpass';band.frequency.value=520;band.Q.value=.7;windGain=ac.createGain();windGain.gain.value=0
+    wind.connect(band);band.connect(windGain);windGain.connect(sfx);wind.start()
+   }
+   if(ac.state==='suspended')ac.resume()
+  }catch{ac=null}
+ }
+ const ready=()=>ac&&ac.state==='running'
+ function tone(dest,type,from,to,t,dur,level,attack=.006,send){
+  let o=ac.createOscillator(),g=ac.createGain()
+  o.type=type;o.frequency.setValueAtTime(from,t)
+  if(to!==from)o.frequency.exponentialRampToValueAtTime(to,t+dur)
+  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(level,t+attack);g.gain.exponentialRampToValueAtTime(.0001,t+dur)
+  o.connect(g);g.connect(dest)
+  if(send)g.connect(send)
+  o.start(t);o.stop(t+dur+.05)
+ }
+ function hiss(dest,t,dur,level,kind,from,to){
+  let s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain()
+  s.buffer=noiseBuf;f.type=kind;f.frequency.setValueAtTime(from,t);f.frequency.exponentialRampToValueAtTime(to,t+dur)
+  g.gain.setValueAtTime(level,t);g.gain.exponentialRampToValueAtTime(.0001,t+dur)
+  s.connect(f);f.connect(g);g.connect(dest);s.start(t,Math.random());s.stop(t+dur+.05)
+ }
+ function play(kind){
+  if(!ready()||!on.sfx)return
+  let t=ac.currentTime
+  if(kind==='fire'){tone(sfx,'square',880,160,t,.11,.07);hiss(sfx,t,.07,.09,'highpass',2600,1200)}
+  if(kind==='kill'){hiss(sfx,t,.75,.55,'lowpass',3400,90);tone(sfx,'sine',130,34,t,.55,.6);hiss(sfx,t+.04,.2,.18,'highpass',3000,1500)}
+  if(kind==='hit'){tone(sfx,'triangle',190,50,t,.2,.34);hiss(sfx,t,.14,.2,'bandpass',900,300)}
+  if(kind==='bump'){tone(sfx,'sine',100,42,t,.2,.45);hiss(sfx,t,.12,.22,'lowpass',700,150)}
+  if(kind==='loot'){tone(sfx,'sine',hz(81),hz(81),t,.14,.14);tone(sfx,'sine',hz(88),hz(88),t+.07,.26,.14);tone(sfx,'triangle',hz(93),hz(93),t+.13,.3,.07)}
+  if(kind==='click')tone(sfx,'triangle',660,900,t,.06,.09)
+  if(kind==='win')[69,73,76,81,85,88].forEach((n,i)=>{tone(sfx,'triangle',hz(n),hz(n),t+i*.1,.75,.16);tone(sfx,'sine',hz(n+12),hz(n+12),t+i*.1,.5,.06)})
+ }
+ // D major: I, vi, IV, V, one bar each. A slow pad, a bass note and a plucked line with a little echo.
+ const chords=[[50,57,62,66,69],[47,54,59,62,66],[43,50,55,59,62],[45,52,57,61,64]]
+ const line=[4,-1,2,3,-1,4,3,-1,1,-1,3,2,-1,1,2,-1]
+ function schedule(){
+  const beat=60/92/2
+  if(next<ac.currentTime)next=ac.currentTime+.05
+  while(next<ac.currentTime+.25){
+   let bar=Math.floor(step/8),c=chords[bar%4],i=step%8,t=next
+   if(i===0){
+    for(let n of c.slice(1,4)){tone(music,'triangle',hz(n),hz(n),t,beat*8.4,.075,beat*2.5);tone(music,'sine',hz(n)*1.006,hz(n)*1.006,t,beat*8.4,.06,beat*3)}
+    tone(music,'sine',hz(c[0]-12),hz(c[0]-12),t,beat*3.6,.26,.03)
+   }
+   if(i===4)tone(music,'sine',hz(c[0]-5),hz(c[0]-5),t,beat*2.6,.16,.03)
+   let k=line[(step+(bar%8>3?8:0))%16]
+   if(k>=0&&(bar%8!==7||i<4))tone(music,'triangle',hz(c[k]+12),hz(c[k]+12),t,beat*1.5,.11,.008,echo)
+   if(i%2)hiss(music,t,.05,.035,'highpass',7000,5000)
+   if(battle){
+    if(i%2===0)tone(music,'sine',150,45,t,.2,.34)
+    if(i%4===2)hiss(music,t,.14,.13,'bandpass',1900,900)
+    tone(music,'square',hz(c[1+i%3]),hz(c[1+i%3]),t,beat*.6,.022)
+   }
+   step++;next+=beat
+  }
+ }
+ function update(state){
+  if(!ready())return
+  battle=state.battle
+  if(on.bgm)schedule()
+  let t=ac.currentTime,v=abs(state.speed)
+  engine.frequency.setTargetAtTime(42+v*5,t,.08);engineFilter.frequency.setTargetAtTime(180+v*24,t,.08)
+  engineGain.gain.setTargetAtTime(state.engine?.035+min(.075,v*.004):0,t,.12)
+  windGain.gain.setTargetAtTime(state.air?min(.2,v*.006):0,t,.25)
+ }
+ function settings(s){
+  on={bgm:s.bgm,sfx:s.sfx}
+  if(!ac)return
+  music.gain.setTargetAtTime(on.bgm?.3:0,ac.currentTime,.05);sfx.gain.setTargetAtTime(on.sfx?.7:0,ac.currentTime,.05)
+ }
+ return {unlock,play,update,settings,suspend:()=>ac?.suspend()}
+}

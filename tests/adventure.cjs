@@ -36,3 +36,20 @@ game.press('w',true)
 for(let i=0;i<74;i++)draw(.1)
 shot('sky')
 assert.ok(game.world().y>5)
+
+// Heavy effects can be switched off, and the choice survives a reload.
+game.press('w',false);click('メニュー');click('設定')
+click('爆発');assert.equal(game.settings().explosion,0)
+click('軽量モード')
+for(let k of ['explosion','dust','muzzle','shake','shadow','grass'])assert.equal(game.settings()[k],0,k)
+assert.equal(game.settings().bgm,1)
+assert.equal(adventure(screen,host).settings().grass,0)
+click('すべてON');assert.equal(game.settings().explosion,1)
+// The suggested mounts keep a freshly fitted machine close to balanced.
+let store,fresh=adventure(screen,{canvas:createCanvas,touch:true,load:()=>store,save:(k,v)=>store=v})
+let tap=t=>{let b=fresh.buttons().find(b=>b.t.startsWith(t));assert.ok(b,'missing '+t);fresh.down(1,b.x+b.w/2,b.y+b.h/2);fresh.up(1);fresh.frame(.016)}
+fresh.resize(390,844);fresh.frame(.016);fresh.world().bag=[60,60,60];tap('組立')
+for(let i=0;i<5;i++)tap(fresh.buttons().some(b=>b.t.startsWith('取付'))?'取付':'交換')
+let balance=new Function(fs.readFileSync('build/Forge.html','utf8').split('<script>')[1].split('</script>')[0]+';return wildBalance')()(fresh.world())
+assert.ok(Math.hypot(balance.x,balance.z)<.2,JSON.stringify(balance))
+console.log('Adventure settings and balanced mount suggestions passed')
