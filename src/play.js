@@ -36,7 +36,9 @@ function play(canvas,host,R){
   ['space','空中遺跡のロケットエンジンを上向きに付ける','宇宙を目指そう']
  ]
  const doneStep=k=>{if(!sim.done[k]){sim.done[k]=1;if(set.hint&&!page)audio?.play('loot')}}
- const hint=()=>hints.find(h=>!sim.done[h[0]])
+ const goalName={stone:'石を拾う',chip:'石を割る',axe:'石斧を作る',grip:'石斧を持つ',tree:'木を切る',plank:'板を作る',fix:'地面に固定',book:'設計図に登録',fire:'火を起こす',iron:'鉄を作る',forge:'鉄を鍛える',eat:'食べる',part:'部品を集める',hinge:'車輪を付ける',ride:'車に乗る',power:'電気を使う',fly:'空を飛ぶ',space:'宇宙へ行く'}
+ let chosen=''
+ const hint=()=>hints.find(h=>h[0]===chosen&&!sim.done[chosen])||hints.find(h=>!sim.done[h[0]])
  function event(kind,o){
   view.event(kind,o)
   const s={hit:o?.m===0?'chop':'clink',thud:'thump',split:'crack',leaf:'rustle',shed:'rustle',creak:'creak',swing:'swing',join:'pop',detach:'pop',grab:'pop',put:'thump',throw:'swing',undo:'click',land:'thump',snap:'crack',worn:'crack',built:'pop',book:'loot',ignite:'ignite',explode:'blast',steam:o&&Math.random()<.2?'fizz':'',spark:'spark',forge:'forge',beam:'beam',hop:'hop',fuse:'fuse',eat:'eat',hurt:'hurt',switch:'switch',smelt:'loot',coat:'pop',grow:'loot',sit:'pop',pocket:'pop',home:'loot',kill:'loot',respawn:'win'}[kind]
@@ -300,7 +302,7 @@ function play(canvas,host,R){
  function pause(){
   let cols=H<560?2:1,[x,y,w,h]=card(cols>1?560:400,cols>1?330:620)
   label('メニュー',x+18,y+28,19);label(saveFail?'この端末では保存できません':'自動で保存されます',x+18,y+54,12,saveFail?red:muted)
-  list([['ゲームに戻る',()=>open_(''),true],[sim.rules.creative?'通常モードにする':'クリエイティブモードにする',()=>{sim.rules.creative=!sim.rules.creative;sim.me.hp=100;say(sim.rules.creative?'ダメージなし、素材と設計図が無料、ジャンプ長押しで上昇':'通常モードに戻りました');open_('')},sim.rules.creative],[sim.rules.peace?'敵：出ない':'敵：出る',()=>{sim.rules.peace=!sim.rules.peace}],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['地図',()=>open_('map')],['復活地点へ帰る',()=>{sim.warp(sim.homeSpot());wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['セーブの書き出し・読み込み',()=>open_('backup')],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
+  list([['ゲームに戻る',()=>open_(''),true],[sim.rules.creative?'通常モードにする':'クリエイティブモードにする',()=>{sim.rules.creative=!sim.rules.creative;sim.me.hp=100;say(sim.rules.creative?'ダメージなし、素材と設計図が無料、ジャンプ長押しで上昇':'通常モードに戻りました');open_('')},sim.rules.creative],[sim.rules.peace?'敵：出ない':'敵：出る',()=>{sim.rules.peace=!sim.rules.peace}],['目標　'+hints.filter(h=>sim.done[h[0]]).length+'／'+hints.length,()=>open_('goals')],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['地図',()=>open_('map')],['復活地点へ帰る',()=>{sim.warp(sim.homeSpot());wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['セーブの書き出し・読み込み',()=>open_('backup')],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
  }
  function settings(){
   let wide=compact(),[x,y,w,h]=card(wide?600:420,540),X=x+14,b=w-28,n=wide?3:2,rows=12/n,step=min(46,(h-(wide?70:52))/(rows+(wide?3.1:4.2)))
@@ -312,6 +314,21 @@ function play(canvas,host,R){
   list([['自動','auto'],['高','high'],['軽い','low']].map(([n,v])=>[n,()=>applySettings({quality:v}),set.quality===v]),X,y1+20,b,step,3)
   list([['軽量モード',()=>applySettings(playLight)],['すべてON',()=>applySettings({...playDefault,flipX:set.flipX,flipY:set.flipY,speed:set.speed})]],X,y1+step+22,b,step,2)
   btn('閉じる',X,y+h-max(34,step)-2,b,max(30,step-8),()=>open_(back==='title'?'title':'pause'))
+ }
+ // Every goal at a glance; a tap makes one the current hint.
+ function goals(){
+  let wide=compact(),[x,y,w,h]=card(wide?620:430,wide?360:620),n=wide?3:2,rows=Math.ceil(hints.length/n),now=hint(),cw=(w-28-(n-1)*8)/n,foot=wide?92:122,r=min(48,(h-54-foot)/rows)
+  label('目標',x+18,y+27,19);label('選ぶと、やり方と行き先を表示します',x+w-16,y+28,11,muted,'right',w-90)
+  hints.forEach(([k],i)=>{
+   let bx=x+14+(i%n)*(cw+8),by=y+48+floor(i/n)*r,done=!!sim.done[k]
+   btn('',bx,by,cw,r-6,()=>{if(!done){chosen=k;if(!set.hint)applySettings({hint:1})}},now?.[0]===k)
+   c.save();c.lineWidth=2.5;c.strokeStyle=done?'#7fe0a0':now?.[0]===k?'#5c4310':'#ffffff44';c.beginPath()
+   let ox=bx+18,oy=by+(r-6)/2;if(done){c.moveTo(ox-6,oy);c.lineTo(ox-1.5,oy+5);c.lineTo(ox+7,oy-6)}else c.arc(ox,oy,5.5,0,PI*2);c.stroke();c.restore()
+   label(goalName[k],bx+34,oy+.5,min(14,r*.36),done?muted:now?.[0]===k?'#1a2733':paper,'left',cw-42)
+  })
+  if(now){wrap(now[1],w-36,wide?12:13).forEach((t,i)=>label(t,x+18,y+h-foot+(wide?12:18)+i*18,wide?12:13,paper,'left',w-36))}
+  else label('すべて達成しました！',x+w/2,y+h-foot+24,15,gold,'center',w-36)
+  btn('閉じる',x+14,y+h-48,w-28,36,()=>open_('pause'),true)
  }
  function help(){
   let [x,y,w,h]=card(460,520),b=w-46,size=compact()?11:12.5,gap=compact()?14:17
@@ -410,7 +427,7 @@ function play(canvas,host,R){
   let w=min(290,W-60),y=base()-(compact()?112:182)
   btn(resumed?'つづきから':'はじめる',(W-w)/2,y,w,56,()=>open_(''),true,18);btn('設定',(W-w)/2,y+66,w/2-4,40,()=>{back='title';open_('settings')});btn('遊び方',W/2+4,y+66,w/2-4,40,()=>{back='title';open_('help')})
  }
- const pages={map,backup,pause,settings,help,book,confirm:confirm_,stock:stockPage,title}
+ const pages={goals,map,backup,pause,settings,help,book,confirm:confirm_,stock:stockPage,title}
 
  function frame(dt){
   time+=dt;hit=[];shake*=exp(-dt*6)
