@@ -8538,7 +8538,12 @@ function terra(seed=1){
  }
  function structure(o){
   let r=k=>wildRandom(o.seed,k,87),P=[],add_=(w,h,d,x,y,z,a=0,m=1)=>P.push({m,r:1,f:moveFaces(block(w,h,d,1),v=>add(rot(v,a),[x,y,z]))})
-  if(o.kind==='wreck'){for(let i=0;i<5;i++)add_(.5+r(i)*.9,.25+r(i+9)*.3,.4+r(i+5)*.5,cos(i*1.3)*2.6,.1,sin(i*1.3)*2.6,r(i+20)*3,i%2?0:4)}
+  if(o.kind==='wreck'){for(let i=0;i<5;i++)add_(.5+r(i)*.9,.25+r(i+9)*.3,.4+r(i+5)*.5,cos(i*1.3)*2.6,height(o.x+cos(i*1.3)*2.6,o.z+sin(i*1.3)*2.6)-o.h+.08,sin(i*1.3)*2.6,r(i+20)*3,i%2?0:4)
+   // A dead crane that can be seen from afar, and the bones of an old cart half sunk beside it. Each group sits on the ground under it.
+   let g=(x,z)=>height(o.x+x,o.z+z)-o.h,lay=(m,f,p,q)=>P.push({m,r:1,f:moveFaces(f,v=>add(qRot(q,v),p))}),a=g(3.5,-3),b=g(-3.7,-2.4),z20=qAxis(Z,.2)
+   add_(1.5,1.4,1.5,3.5,a-.3,-3,.3,1);add_(.34,5.6,.34,3.5,a+2.9,-3,.3,10);lay(10,block(4.6,.26,.26,1),[2,a+5.2,-2.55],qMul(qAxis(Y,.3),z20));lay(10,block(.06,1.5,.06,1),[.05,a+4.1,-1.95],qId);add_(.3,.26,.3,.05,a+3.3,-1.95,.3,10)
+   lay(0,block(1.1,.12,2.5,1),[-3.7,b+.42,-2.4],qMul(qAxis(Y,.7),z20));lay(0,prism(12,.5,.5,.16),[-4.5,b+.3,-1.9],qMul(qAxis(Y,.7),qMul(z20,qAxis(Z,PI/2))));lay(0,prism(12,.5,.5,.16),[-2.6,g(-2.6,-3.6)+.05,-3.6],qMul(qAxis(Y,1.9),qAxis(X,.25)))
+   for(let [w,h,x,z,t] of [[1.5,1,-1.7,4,.15],[.9,.55,-.4,4.2,.15],[1.1,.7,1.5,3.9,-.3]])add_(w,h+1,.3,x,g(x,z)+(h-1)/2,z,t,1)}
   if(o.kind==='ruin'||o.kind==='factory'){
    let f=o.kind==='factory',m=f?10:1
    add_(9,3.6,9,0,-1.65,0)
@@ -10369,7 +10374,7 @@ function play(canvas,host,R){
   ['iron','たき火を石で囲うと熱くなる。赤鉄鉱をそばに置く','600℃以上で、赤鉄鉱が鉄になる'],
   ['forge','赤く焼けた鉄を、道具で「振る」','熱い鉄は叩くと薄く伸びる'],
   ['eat','木の実や小さく切った青スライムを持って「食べる」','焼くと、体力がもっと回復する'],
-  ['part','右上の矢印の「廃材置き場」や「ドローン工場」へ','機械の部品を集めよう'],
+  ['part','黄色い矢印の先にある「廃材置き場」で部品を拾う','機械の部品を集めよう'],
   ['hinge','ベアリングを車体に付け、オレンジの面に車輪を付ける','オレンジの面に付けた物は回る'],
   ['ride','操縦席を車体に付けて「乗る」','熱エンジンやモーターで走る車を作ろう'],
   ['power','太陽電池・バッテリー・モーターを鉄でつなぐ','電気は、鉄と機械の部品だけを伝わる'],
@@ -10377,7 +10382,9 @@ function play(canvas,host,R){
   ['space','空中遺跡のロケットエンジンを上向きに付ける','宇宙を目指そう']
  ]
  const doneStep=k=>{if(!sim.done[k]){sim.done[k]=1;if(set.hint&&!page)audio?.play('loot')}}
- const hint=()=>hints.find(h=>!sim.done[h[0]])
+ const goalName={stone:'石を拾う',chip:'石を割る',axe:'石斧を作る',grip:'石斧を持つ',tree:'木を切る',plank:'板を作る',fix:'地面に固定',book:'設計図に登録',fire:'火を起こす',iron:'鉄を作る',forge:'鉄を鍛える',eat:'食べる',part:'部品を集める',hinge:'車輪を付ける',ride:'車に乗る',power:'電気を使う',fly:'空を飛ぶ',space:'宇宙へ行く'}
+ let chosen=''
+ const hint=()=>hints.find(h=>h[0]===chosen&&!sim.done[chosen])||hints.find(h=>!sim.done[h[0]])
  function event(kind,o){
   view.event(kind,o)
   const s={hit:o?.m===0?'chop':'clink',thud:'thump',split:'crack',leaf:'rustle',shed:'rustle',creak:'creak',swing:'swing',join:'pop',detach:'pop',grab:'pop',put:'thump',throw:'swing',undo:'click',land:'thump',snap:'crack',worn:'crack',built:'pop',book:'loot',ignite:'ignite',explode:'blast',steam:o&&Math.random()<.2?'fizz':'',spark:'spark',forge:'forge',beam:'beam',hop:'hop',fuse:'fuse',eat:'eat',hurt:'hurt',switch:'switch',smelt:'loot',coat:'pop',grow:'loot',sit:'pop',pocket:'pop',home:'loot',kill:'loot',respawn:'win'}[kind]
@@ -10519,7 +10526,14 @@ function play(canvas,host,R){
    axe:b=>hb&&has(hb,0)&&!has(hb,1)?one(b,1)&&b.mass<9:hb?one(b,0)&&b.mass<4:one(b,1)&&b.mass<6,
    grip:b=>!b.fixed&&has(b,0)&&has(b,1),tree:b=>b.fixed&&has(b,LEAF),plank:b=>!b.fixed&&has(b,0)&&b.mass>12&&!hb?.pieces.every(q=>q.m===0),
    fire:b=>hb&&has(hb,3)?one(b,HAY)||false:one(b,3)&&b.mass<30,iron:b=>one(b,2),forge:b=>has(b,4)&&b.pieces.some(q=>q.T>650),eat:b=>one(b,FRUIT)
-  }[k];if(!test)return null
+  }[k]
+  // Later goals lead to a place: scrap for machines, the sky ruin for rockets.
+  if(!test){
+   let want={part:['wreck'],hinge:['wreck'],ride:['wreck'],power:['wreck','factory'],space:['sky']}[k]
+   if(!want||hb?.pieces.some(q=>isDev(q.m))||sim.me.ride)return null
+   let near=sim.land.landmarks(sim.me.p[0],sim.me.p[2]).filter(m=>want.includes(m.kind)).map(m=>[hypot(m.x-sim.me.p[0],m.z-sim.me.p[2]),m]).sort((a,b)=>a[0]-b[0])[0]
+   return near&&near[0]>14?{p:[near[1].x,near[1].h+1.5,near[1].z],place:true}:null
+  }
   let best=null,far=60
   let look_=b=>{let d=norm(sub(b.p,sim.me.p));if(d<far&&b!==hb&&!b.mob&&test(b)){far=d;best=b}}
   for(let b of sim.bodies.values())look_(b);for(let c_ of sim.chunks.values())c_.wild.forEach(look_)
@@ -10528,11 +10542,11 @@ function play(canvas,host,R){
  function pointer(){
   if(time>goalAt){goalAt=time+.4;goal=seek()}
   if(!goal)return
-  let b=goal,p=add(b.p,[0,b.fixed&&b.pieces.length>3?-max(0,b.p[1]-sim.land.height(b.p[0],b.p[2])-1.3):.18+longAxis(b.pieces[0].f).size*.3,0]),[u,v,z]=project(p),d=norm(sub(b.p,sim.me.p)),t=sin(time*5)*4
+  let b=goal,p=b.place?b.p:add(b.p,[0,b.fixed&&b.pieces.length>3?-max(0,b.p[1]-sim.land.height(b.p[0],b.p[2])-1.3):.18+longAxis(b.pieces[0].f).size*.3,0]),[u,v,z]=project(p),d=norm(sub(b.p,sim.me.p)),t=sin(time*5)*4
   if(sim.aim()?.b===b)return
   if(z<.1||u<30||u>W-30||v<(tall()?205:70)||v>H-40||!tall()&&u<330&&v<165){
    let a=Math.atan2(p[0]-sim.me.p[0],-(p[2]-sim.me.p[2]))-sim.me.yaw;a=Math.atan2(sin(a),cos(a));let r=min(W,H)*.24,X_=W/2+sin(a)*r,Y_=H/2-cos(a)*r
-   c.save();c.translate(X_,Y_);c.rotate(a);c.fillStyle='#ffc56ccc';c.beginPath();c.moveTo(0,-11-t*.5);c.lineTo(9,6);c.lineTo(0,2);c.lineTo(-9,6);c.fill();c.restore();return
+   c.save();c.translate(X_,Y_);c.rotate(a);c.fillStyle=gold;c.strokeStyle='#0a1c2ccc';c.lineWidth=4;c.lineJoin='round';c.beginPath();c.moveTo(0,-15-t*.5);c.lineTo(12,8);c.lineTo(0,3);c.lineTo(-12,8);c.closePath();c.stroke();c.fill();c.restore();if(b.place)rect(X_-28,Y_+13,56,18,'#0a1c2caa',9),label(round(d)+' m',X_,Y_+22,12,gold,'center');return
   }
   let y=v-16+t;c.fillStyle='#0a1c2c88';c.beginPath();c.moveTo(u,y+3);c.lineTo(u-10,y-13);c.lineTo(u+10,y-13);c.fill();c.fillStyle=gold;c.beginPath();c.moveTo(u,y);c.lineTo(u-8,y-13);c.lineTo(u+8,y-13);c.fill();if(d>4)label(round(d)+' m',u,y-22,11,gold,'center')
  }
@@ -10641,7 +10655,7 @@ function play(canvas,host,R){
  function pause(){
   let cols=H<560?2:1,[x,y,w,h]=card(cols>1?560:400,cols>1?330:620)
   label('メニュー',x+18,y+28,19);label(saveFail?'この端末では保存できません':'自動で保存されます',x+18,y+54,12,saveFail?red:muted)
-  list([['ゲームに戻る',()=>open_(''),true],[sim.rules.creative?'通常モードにする':'クリエイティブモードにする',()=>{sim.rules.creative=!sim.rules.creative;sim.me.hp=100;say(sim.rules.creative?'ダメージなし、素材と設計図が無料、ジャンプ長押しで上昇':'通常モードに戻りました');open_('')},sim.rules.creative],[sim.rules.peace?'敵：出ない':'敵：出る',()=>{sim.rules.peace=!sim.rules.peace}],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['地図',()=>open_('map')],['復活地点へ帰る',()=>{sim.warp(sim.homeSpot());wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['セーブの書き出し・読み込み',()=>open_('backup')],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
+  list([['ゲームに戻る',()=>open_(''),true],[sim.rules.creative?'通常モードにする':'クリエイティブモードにする',()=>{sim.rules.creative=!sim.rules.creative;sim.me.hp=100;say(sim.rules.creative?'ダメージなし、素材と設計図が無料、ジャンプ長押しで上昇':'通常モードに戻りました');open_('')},sim.rules.creative],[sim.rules.peace?'敵：出ない':'敵：出る',()=>{sim.rules.peace=!sim.rules.peace}],['目標　'+hints.filter(h=>sim.done[h[0]]).length+'／'+hints.length,()=>open_('goals')],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['地図',()=>open_('map')],['復活地点へ帰る',()=>{sim.warp(sim.homeSpot());wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['セーブの書き出し・読み込み',()=>open_('backup')],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
  }
  function settings(){
   let wide=compact(),[x,y,w,h]=card(wide?600:420,540),X=x+14,b=w-28,n=wide?3:2,rows=12/n,step=min(46,(h-(wide?70:52))/(rows+(wide?3.1:4.2)))
@@ -10653,6 +10667,21 @@ function play(canvas,host,R){
   list([['自動','auto'],['高','high'],['軽い','low']].map(([n,v])=>[n,()=>applySettings({quality:v}),set.quality===v]),X,y1+20,b,step,3)
   list([['軽量モード',()=>applySettings(playLight)],['すべてON',()=>applySettings({...playDefault,flipX:set.flipX,flipY:set.flipY,speed:set.speed})]],X,y1+step+22,b,step,2)
   btn('閉じる',X,y+h-max(34,step)-2,b,max(30,step-8),()=>open_(back==='title'?'title':'pause'))
+ }
+ // Every goal at a glance; a tap makes one the current hint.
+ function goals(){
+  let wide=compact(),[x,y,w,h]=card(wide?620:430,wide?360:620),n=wide?3:2,rows=Math.ceil(hints.length/n),now=hint(),cw=(w-28-(n-1)*8)/n,foot=wide?92:122,r=min(48,(h-54-foot)/rows)
+  label('目標',x+18,y+27,19);label('選ぶと、やり方と行き先を表示します',x+w-16,y+28,11,muted,'right',w-90)
+  hints.forEach(([k],i)=>{
+   let bx=x+14+(i%n)*(cw+8),by=y+48+floor(i/n)*r,done=!!sim.done[k]
+   btn('',bx,by,cw,r-6,()=>{if(!done){chosen=k;if(!set.hint)applySettings({hint:1})}},now?.[0]===k)
+   c.save();c.lineWidth=2.5;c.strokeStyle=done?'#7fe0a0':now?.[0]===k?'#5c4310':'#ffffff44';c.beginPath()
+   let ox=bx+18,oy=by+(r-6)/2;if(done){c.moveTo(ox-6,oy);c.lineTo(ox-1.5,oy+5);c.lineTo(ox+7,oy-6)}else c.arc(ox,oy,5.5,0,PI*2);c.stroke();c.restore()
+   label(goalName[k],bx+34,oy+.5,min(14,r*.36),done?muted:now?.[0]===k?'#1a2733':paper,'left',cw-42)
+  })
+  if(now){wrap(now[1],w-36,wide?12:13).forEach((t,i)=>label(t,x+18,y+h-foot+(wide?12:18)+i*18,wide?12:13,paper,'left',w-36))}
+  else label('すべて達成しました！',x+w/2,y+h-foot+24,15,gold,'center',w-36)
+  btn('閉じる',x+14,y+h-48,w-28,36,()=>open_('pause'),true)
  }
  function help(){
   let [x,y,w,h]=card(460,520),b=w-46,size=compact()?11:12.5,gap=compact()?14:17
@@ -10751,7 +10780,7 @@ function play(canvas,host,R){
   let w=min(290,W-60),y=base()-(compact()?112:182)
   btn(resumed?'つづきから':'はじめる',(W-w)/2,y,w,56,()=>open_(''),true,18);btn('設定',(W-w)/2,y+66,w/2-4,40,()=>{back='title';open_('settings')});btn('遊び方',W/2+4,y+66,w/2-4,40,()=>{back='title';open_('help')})
  }
- const pages={map,backup,pause,settings,help,book,confirm:confirm_,stock:stockPage,title}
+ const pages={goals,map,backup,pause,settings,help,book,confirm:confirm_,stock:stockPage,title}
 
  function frame(dt){
   time+=dt;hit=[];shake*=exp(-dt*6)
