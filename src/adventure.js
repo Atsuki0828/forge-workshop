@@ -7,7 +7,7 @@ function adventure(canvas,host){
  const colors=['#9fe797','#ffc170','#7eecff']
  const view=host.view||{draw(){},resize(){},settings(){},event(){},clear(){}},audio=host.audio
  let s=wildScene(),page=host.title?'title':'',keys={},hit=[],touches=new Map(),messages=[],floats=[],time=0,autoSave=0
- let H=600,W=800,orbit=0,pitch=.27,zoom=1,quiet=0,selected=0,slot=7,picked=false,saveFail=false,resumed=false,back=''
+ let H=600,W=800,fitK=1,inT=0,inR=0,inB=0,inL=0,orbit=0,pitch=.27,zoom=1,quiet=0,selected=0,slot=7,picked=false,saveFail=false,resumed=false,back=''
  let camA=0,camY=0,cam,shake=0,buildYaw=.55,buildPitch=.78,mapImage
  let nearSlot=[7,10,4,6,8,1,13,3,5,9,11,0,2,12,14]
  let storage='windward-v1',set={...settingsDefault}
@@ -37,15 +37,23 @@ function adventure(canvas,host){
   if(type==='bump')jolt(.4)
   if(type==='win'){page='win';jolt(.3);save()}
  }
- function resize(w,h){
-  W=w;H=h
-  let scale=min(2,host.dpr||1,2200/max(W,H))
-  canvas.width=round(W*scale);canvas.height=round(H*scale)
-  c.setTransform(scale,0,0,scale,0,0)
-  view.resize(W,H,host.dpr||1)
-  reset()
+ // w and h are the visible size; inset is what the notch and home bar cover (top, right, bottom, left).
+ // Screens too short or narrow for the controls get a proportionally smaller overlay.
+ function resize(w,h,inset=[0,0,0,0]){
+  let turned=(w<h)!==(W<H)||abs(w-W*fitK)>1
+  let [t,r,b,l]=inset,high=h-t-b,wide=w-l-r
+  fitK=w<h?min(1,high/530,wide/350):min(1,high/330,wide/600)
+  fitK=max(.45,fitK)
+  W=w/fitK;H=h/fitK;inT=t/fitK;inR=r/fitK;inB=b/fitK;inL=l/fitK
+  let scale=min(2,host.dpr||1,2200/max(w,h))
+  canvas.width=round(w*scale);canvas.height=round(h*scale)
+  c.setTransform(scale*fitK,0,0,scale*fitK,0,0)
+  view.resize(w,h,host.dpr||1)
+  // A browser bar sliding in or out must not drop the stick that is being held.
+  if(turned)reset()
  }
  function reset(){keys={};touches.clear()}
+ const right=()=>W-inR,base=()=>H-inB
  const tall=()=>W<H,compact=()=>H<500
 
  // ---- camera: the same numbers drive the 3D view and the overlay's projection
@@ -55,12 +63,12 @@ function adventure(canvas,host){
   camA+=turn*(dt?min(1,dt*7):0);camY+=(floor+s.y-camY)*(dt?min(1,dt*10):0)
   if(abs(floor+s.y-camY)>6||abs(turn)>2.5){camY=floor+s.y;camA=s.a}
   if(page==='build'){
-   let lens=H/(2*Math.tan(20*rad)),pw=tall()?0:panelWidth(),aw=W-pw,ah=tall()?H-sheetHeight()-90:H-20
+   let lens=H/(2*Math.tan(20*rad)),pw=tall()?0:panelWidth(),aw=W-pw,ah=tall()?H-sheetHeight()-60-inT:H-20
    let wide=s.slots.includes(3)||selected===3?9.4:4.6
    let d=max(wide*lens/aw,5.4*lens/ah)
    let a=s.a+buildYaw,aim=[s.x,floor+s.y+1,s.z],flat=d*cos(buildPitch)
    cam={eye:[s.x-sin(a)*flat,aim[1]+d*sin(buildPitch),s.z+cos(a)*flat],aim,fov:40,
-    shiftX:pw/2/W,shiftY:tall()?(H/2-(90+H-sheetHeight())/2)/H:0}
+    shiftX:pw/2/W,shiftY:tall()?(H/2-(60+inT+H-sheetHeight())/2)/H:0}
    return cam
   }
   if(page==='title'){
@@ -215,19 +223,19 @@ function adventure(canvas,host){
   let q=wildTarget(s),dist=round(wd(s,q))
   if(dist<9)return
   let [x,y,z]=project([q.x,groundWild(q.x,q.z)+(q.y?q.y-groundWild(q.x,q.z):11),q.z])
-  let top=compact()?86:150,bottom=H-(compact()?120:300),left=30,right=W-30
-  let on=z>0&&x>left&&x<right
+  let top=inT+(compact()?86:tall()?200:150),bottom=max(top,base()-(compact()?120:300)),left=inL+30,edge=right()-30
+  let on=z>0&&x>left&&x<edge
   if(on)y=clip(y,top,bottom)
   else{
    let a=Math.atan2(q.x-s.x,s.z-q.z)-camA-orbit;a=Math.atan2(sin(a),cos(a))
-   x=a>0?right:left;y=clip(H*.36,top,bottom)
+   x=a>0?edge:left;y=clip(H*.36,top,bottom)
   }
   c.save();c.translate(x,y)
   if(on){c.rotate(PI/4);c.fillStyle=gold;c.fillRect(-7,-7,14,14);c.strokeStyle=navy;c.lineWidth=2;c.strokeRect(-7,-7,14,14)}
   else{let k=x>W/2?1:-1;c.fillStyle=gold;c.beginPath();c.moveTo(k*14,0);c.lineTo(-k*6,-11);c.lineTo(-k*6,11);c.fill()}
   c.restore()
   c.font=font(12,true)
-  let text=q.name+'  '+dist+' m',w=c.measureText(text).width+18,tx=clip(x-w/2,8,W-w-8)
+  let text=q.name+'  '+dist+' m',w=c.measureText(text).width+18,tx=clip(x-w/2,inL+8,right()-w-8)
   markerBox=[tx,y-10,w,46]
   rect(tx,y+14,w,22,'#0d2436cc',11);label(text,tx+w/2,y+25,12,paper,'center')
  }
@@ -263,21 +271,22 @@ function adventure(canvas,host){
   let m=wildStats(s),ride=m.drive||m.thrust,small=compact()
   marker();worldLabels(dt)
   // status card
-  let ww=min(330,small?W*.42:W-104)
+  let L=inL,T=inT,R=right(),D=base()
+  let ww=min(330,small?(R-L)*.42:R-L-104)
   let msg=!s.race&&s.travel<.2?(host.touch?'左下のスティックで前進。近づくと自動で採集':'W で前進、A D で旋回。近づくと自動で採集'):wildGoal(s)
   let lines=wrap(msg,ww-24,12.5).slice(0,2),ch=36+lines.length*17
-  rect(10,10,ww,ch,'#0d2436dd',14)
-  lines.forEach((t,i)=>label(t,22,24+i*17,12.5,paper,'left',ww-24))
-  icon('heart',27,ch-7,13,s.hp<30?red:mint)
-  rect(40,ch-11,ww-96,8,'#ffffff22',4)
-  if(s.hp>0)rect(40,ch-11,(ww-96)*s.hp/m.maxHP,8,s.hp<30?red:mint,4)
-  label(s.flags.length+'/4 解放',ww,ch-7,11,muted,'right')
-  chips(10,ch+16,small?64:min(74,(ww-12)/3),s.bag)
+  rect(L+10,T+10,ww,ch,'#0d2436dd',14)
+  lines.forEach((t,i)=>label(t,L+22,T+24+i*17,12.5,paper,'left',ww-24))
+  icon('heart',L+27,T+ch-7,13,s.hp<30?red:mint)
+  rect(L+40,T+ch-11,ww-96,8,'#ffffff22',4)
+  if(s.hp>0)rect(L+40,T+ch-11,(ww-96)*s.hp/m.maxHP,8,s.hp<30?red:mint,4)
+  label(s.flags.length+'/4 解放',L+ww,T+ch-7,11,muted,'right')
+  chips(L+10,T+ch+16,small?64:min(74,(ww-12)/3),s.bag)
   // top right
-  round_('メニュー','menu',W-30,30,21,()=>menu('pause'),false,'')
-  if(small)radar(W-100,48,38);else radar(W-50,104,tall()?40:58)
+  round_('メニュー','menu',R-30,T+30,21,()=>menu('pause'),false,'')
+  if(small)radar(R-(m.area?152:100),T+48,38);else radar(R-50,T+104,tall()?40:58)
   // actions
-  let X=W-58,Ybase=H-78
+  let X=R-58,Ybase=D-78
   round_('攻撃','attack',X,Ybase,38,'fire',!!keys.fire)
   let nextPart=!m.tires?0:!m.drive?1:!m.gun?2:-1
   round_('組立','build',X,Ybase-84,29,()=>menu('build'),false,host.touch?'組立':'組立 B',nextPart>=0&&modulesWild[nextPart][1].every((v,i)=>v<=s.bag[i]))
@@ -292,22 +301,22 @@ function adventure(canvas,host){
    }
   }
   if(host.touch){
-   if(abs(orbit)>.12||abs(pitch-.27)>.04||abs(zoom-1)>.1)btn('視点リセット',W/2-55,small?10:H-52,110,36,()=>{pitch=.27;zoom=1;orbit=0},false,12)
+   if(abs(orbit)>.12||abs(pitch-.27)>.04||abs(zoom-1)>.1)btn('視点リセット',L+10,T+ch+46,104,28,()=>{pitch=.27;zoom=1;orbit=0},false,12)
    let j=[...touches.values()].find(v=>v.type==='joy')
-   dotAt(82,H-86,58,'#0d243688');ringAt(82,H-86,57,'#ffffff55')
-   dotAt(82+(j?.dx||0)*38,H-86+(j?.dy||0)*38,25,'#ffffffcc')
-   if(s.travel<.2&&!j)ringAt(82,H-86,64+sin(time*4)*4,gold,3)
-   hit.push({t:'操縦',x:0,y:H-168,w:166,h:168,fn:'joy'})
+   dotAt(L+82,D-86,58,'#0d243688');ringAt(L+82,D-86,57,'#ffffff55')
+   dotAt(L+82+(j?.dx||0)*38,D-86+(j?.dy||0)*38,25,'#ffffffcc')
+   if(s.travel<.2&&!j)ringAt(L+82,D-86,64+sin(time*4)*4,gold,3)
+   hit.push({t:'操縦',x:0,y:D-168,w:L+166,h:H-D+168,fn:'joy'})
   }else if(!small&&W>900){
    let text='WASD 移動 ・ Space 攻撃 ・ B 組立 ・ M 地図 ・ F 離着陸'+(s.flight?' ・ Q E 高度':'')+' ・ ドラッグで見回し'
    c.font=font(12,true);let w=min(W-240,c.measureText(text).width+28)
    rect(10,H-42,w,30,'#0d2436b8',15);label(text,24,H-27,12,paper,'left',w-28)
   }
   if(ride){
-   let y=host.touch?H-188:H-78
+   let y=host.touch?D-188:D-78
    let speed=round(abs(s.v)*3.6)+' km/h'+(s.y>1?'　高度 '+round(s.y)+' m':'')
    c.font=font(13,true);let w=c.measureText(speed).width+24
-   rect(12,y,w,28,'#0d2436c8',14);label(speed,24,y+14,13,paper)
+   rect(L+12,y,w,28,'#0d2436c8',14);label(speed,L+24,y+14,13,paper)
   }
   if(s.hurt>3.45){
    let g=c.createRadialGradient(W/2,H/2,min(W,H)*.35,W/2,H/2,max(W,H)*.7)
@@ -318,7 +327,7 @@ function adventure(canvas,host){
  }
 
  // ---- assembly: the machine is shown in 3D, parts and figures in a sheet beside it
- const sheetHeight=()=>min(330,H*.55),panelWidth=()=>min(380,W*.52)
+ const sheetHeight=()=>min(292,(H-inT-inB)*.54)+inB,panelWidth=()=>min(380,(W-inL-inR)*.52)+inR
  function slotPoint(i){
   let [x,z]=slotAt(i)
   return project([s.x+x*cos(s.a)-z*sin(s.a),groundWild(s.x,s.z)+s.y+1.3,s.z+x*sin(s.a)+z*cos(s.a)])
@@ -330,7 +339,7 @@ function adventure(canvas,host){
  }
  function build(){
   let port=tall(),sh=sheetHeight(),pw=panelWidth()
-  let x=port?0:W-pw,y=port?H-sh:0,w=port?W:pw,h=port?sh:H
+  let x=port?0:W-pw,y=port?H-sh:0,w=port?W:pw-inR,h=(port?sh:H)-inB
   // markers on the machine
   for(let i=0;i<15;i++){
    let [u,v,z]=slotPoint(i),k=s.slots[i]
@@ -339,21 +348,20 @@ function adventure(canvas,host){
    else if(k<0){dotAt(u,v,9,'#0d2436a0');ringAt(u,v,9,cyan,1.5);label('＋',u,v+.5,11,paper,'center')}
    else dotAt(u,v,4,mint)
   }
-  rect(x,y,w,h+20,'#0c1f30f4',port?22:0)
-  let X=x+12,inner=w-24,Y=y+10
+  rect(x,y,W-x,H-y+20,'#0c1f30f4',port?22:0)
+  let X=x+12,inner=w-24,Y=y+10+(port?0:inT)
   if(port){
-   label('組み立て',16,29,18,paper)
-   btn('戻る',W-86,9,76,40,()=>menu(''))
-   chips(10,56,74,s.bag)
+   btn('戻る',W-86,inT+9,76,40,()=>menu(''))
+   chips(10,inT+16,min(78,(W-108)/3),s.bag)
   }else{
    label('組み立て',X,Y+17,16,paper)
    btn('戻る',x+w-84,Y,72,34,()=>menu(''))
-   chips(10,10,min(74,(W-pw-32)/3),s.bag)
+   chips(inL+10,inT+10,min(74,(W-pw-inL-32)/3),s.bag)
    Y+=40
   }
   let data=modulesWild[selected],old=s.slots[slot],back_=modulesWild[old]?.[1]||O
   let available=data[1].every((v,i)=>v<=s.bag[i]+back_[i])
-  let cw=(inner-18)/4,ch=port?min(70,(sh-150)/2):min(64,(h-206)/2)
+  let cw=(inner-18)/4,ch=port?min(70,(h-150)/2):min(64,(h-inT-206)/2)
   for(let i=0;i<8;i++){
    let cx=X+(i%4)*(cw+6),cy=Y+Math.floor(i/4)*(ch+6),on=selected===i,cost=modulesWild[i][1]
    rect(cx,cy,cw,ch,on?gold:'#17344a',12,on?'#fff6':'#ffffff1c')
@@ -382,8 +390,8 @@ function adventure(canvas,host){
  // ---- full-screen pages
  function card(w,h){
   c.fillStyle='#06162480';c.fillRect(0,0,W,H)
-  w=min(W-20,w);h=min(H-16,h)
-  let x=(W-w)/2,y=(H-h)/2
+  w=min(right()-inL-20,w);h=min(base()-inT-16,h)
+  let x=(inL+right()-w)/2,y=(inT+base()-h)/2
   rect(x,y,w,h,'#0f2638f8',20,'#ffffff22')
   return [x,y,w,h]
  }
@@ -493,7 +501,7 @@ function adventure(canvas,host){
    label('FORGE',W/2,top,size,gold,'center')
    c.font=font(20,true);c.lineWidth=6;c.strokeText('風の開拓地',W/2,top+size*.8);label('風の開拓地',W/2,top+size*.8,20,paper,'center')
   }
-  let w=min(280,W-60),y=H-(compact()?112:170)
+  let w=min(280,W-60),y=base()-(compact()?112:170)
   btn(resumed?'つづきから':'はじめる',(W-w)/2,y,w,56,()=>menu(''),true,18)
   btn('設定',(W-w)/2,y+66,w,40,()=>menu('settings'))
  }
@@ -518,12 +526,17 @@ function adventure(canvas,host){
    let msg=messages[messages.length-1].msg
    let area=page&&!tall()?W-panelWidth():W
    c.font=font(13,true)
-   let w=min(area-20,c.measureText(msg).width+30),y=page?(tall()?H-sheetHeight()-24:H-26):compact()?H-24:H*.66
-   rect(area/2-w/2,y-17,w,34,'#0b2034ee',17)
-   label(msg,area/2,y,13,mint,'center',w-20)
+   // Phones: below the radar when upright, between stick and buttons when sideways.
+   let from=0,to=area
+   if(!page&&compact()){from=inL+150;to=right()-(s.flight?240:170)}
+   let mid=(from+to)/2
+   let w=min(to-from-20,c.measureText(msg).width+30),y=page?(tall()?H-sheetHeight()-24:base()-26):compact()?base()-24:tall()?inT+170:H*.66
+   rect(mid-w/2,y-17,w,34,'#0b2034ee',17)
+   label(msg,mid,y,13,mint,'center',w-20)
   }
  }
  function down(id,x,y){
+  x/=fitK;y/=fitK
   audio?.unlock()
   let b=hit.slice().reverse().find(q=>x>=q.x&&x<q.x+q.w&&y>=q.y&&y<q.y+q.h)
   if(s.dead&&!page)return
@@ -536,12 +549,13 @@ function adventure(canvas,host){
   let type=b?.fn||'look'
   touches.set(id,{type,x,y})
   if(type==='fire'||type==='rise'||type==='sink')keys[type]=1
-  if(type==='joy')move(id,x,y)
+  if(type==='joy')move(id,x*fitK,y*fitK)
  }
  function move(id,x,y){
+  x/=fitK;y/=fitK
   let p=touches.get(id);if(!p)return
   if(p.type==='joy'){
-   let dx=clip((x-82)/42,-1,1),dy=clip((y-H+86)/42,-1,1)
+   let dx=clip((x-inL-82)/42,-1,1),dy=clip((y-base()+86)/42,-1,1)
    p.dx=dx;p.dy=dy;keys.left=max(0,-dx-.08)*1.09;keys.right=max(0,dx-.08)*1.09
    keys.up=max(0,-dy);keys.down=max(0,dy)
   }else if(p.type==='look'){
@@ -591,12 +605,12 @@ function launchAdventure(canvas){
  }
  const stage=document.createElement('canvas')
  canvas.before(stage)
- stage.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;touch-action:none'
- canvas.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none'
+ stage.style.cssText='position:fixed;left:0;top:0;touch-action:none'
+ canvas.style.cssText='position:fixed;left:0;top:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none'
  let view
  try{view=view3d(stage,{files,base:'assets/'})}
  catch(e){
-  let c=canvas.getContext('2d');canvas.width=innerWidth;canvas.height=innerHeight
+  let c=canvas.getContext('2d');canvas.width=innerWidth;canvas.height=innerHeight;canvas.style.width=innerWidth+'px';canvas.style.height=innerHeight+'px'
   c.fillStyle='#fff';c.font='15px system-ui';c.textAlign='center'
   c.fillText('この端末のブラウザでは3D表示（WebGL）を開始できません。',innerWidth/2,innerHeight/2-12,innerWidth-20)
   c.fillText('別のブラウザか、URLの末尾に ?bench=1 を付けた精密工作モードをお使いください。',innerWidth/2,innerHeight/2+14,innerWidth-20)
@@ -608,8 +622,24 @@ function launchAdventure(canvas){
   icon:n=>pictures['ui_'+n],picture:n=>pictures[n],
   load:k=>localStorage.getItem(k),save:(k,v)=>localStorage.setItem(k,v),bench:()=>location.search='bench=1'}
  let app=adventure(canvas,host),last=performance.now()
- let fit=()=>app.resize(innerWidth,innerHeight)
- fit();window.addEventListener('resize',fit)
+ // 100vh would include the area behind a phone's browser bars, so both canvases follow the visible size.
+ const probe=document.createElement('div')
+ probe.style.cssText='position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'
+ document.body.append(probe)
+ let shown=''
+ function fit(){
+  let v=window.visualViewport,h=v?min(innerHeight,round(v.height*v.scale)):innerHeight,w=innerWidth
+  let q=getComputedStyle(probe),inset=[q.paddingTop,q.paddingRight,q.paddingBottom,q.paddingLeft].map(x=>parseFloat(x)||0)
+  let key=[w,h,...inset].join()
+  if(key===shown||!w||!h)return
+  shown=key
+  for(let e of [stage,canvas]){e.style.width=w+'px';e.style.height=h+'px'}
+  app.resize(w,h,inset)
+ }
+ fit()
+ for(let e of ['resize','orientationchange','pageshow'])window.addEventListener(e,fit)
+ window.visualViewport?.addEventListener('resize',fit)
+ setInterval(fit,500) // some phones report the new size late after turning
  canvas.onpointerdown=e=>{try{canvas.setPointerCapture(e.pointerId)}catch{}app.down(e.pointerId,e.clientX,e.clientY);e.preventDefault()}
  canvas.onpointermove=e=>app.move(e.pointerId,e.clientX,e.clientY)
  canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>app.up(e.pointerId)
