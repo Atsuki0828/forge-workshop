@@ -230,7 +230,12 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  function pocket(i){
   let b=hand.b,x=pouch[i]
   if(me.ride||swing)return
-  if(!b&&!x)return say('持っている物を、ここにしまえます')
+  if(!b&&!x){
+   // Empty hand, empty slot: whatever the crosshair is on goes straight in.
+   let h=target();if(!h?.b||h.b.fixed||h.b.mob||h.b.mass>26)return say('持っている物か、照準を合わせた小さな物をしまえます')
+   if(!grab())return
+   return pocket(i)
+  }
   if(b){
    if(b.pieces.some(q=>q.fu||q.T>90))return say('熱い物はしまえません')
    if(b.mass>26)return say('大きすぎてしまえません（26 kgまで）')
@@ -260,7 +265,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  // Pose for setting the held thing against whatever the crosshair is on.
  function pose(){
   if(!hand.b)return null
-  let h=target(),dir=forward()
+  let dir=forward(),h=axleNear(dir)||target()
   if(!h){
    let d=add(eye(),mul([sin(me.yaw),0,-cos(me.yaw)],1.5)),low=spanOf(hand.b.pieces.length?hand.b.pieces.flatMap(q=>q.f):[],Y)[0]
    let q=qMul(qAxis(Y,-me.yaw),mode.turn),e=spanOf(hand.b.pieces.flatMap(x=>x.f),qRot(qInv(q),Y)),g=cast(add(d,[0,.2,0]),[0,-1,0],6)
@@ -270,10 +275,26 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   if(lone)frame=qMul(deviceFrame(lone.m,n,frame),qInv(lone.o||qId))
   else frame=qMul(naturalFrame(hand.b,h,n,frame),qId)
   let q=qMul(frame,mode.turn)
-  if(mode.snap&&h.b)point=snap(h)
+  if(mode.snap&&h.b&&!h.axle)point=snap(h)
   let back=qInv(q),all=hand.b.pieces.flatMap(x=>x.f),e=spanOf(all,qRot(back,n)),t1=perp(n),t2=cross(n,t1),sink=.012
   let c1=spanOf(all,qRot(back,t1)),c2=spanOf(all,qRot(back,t2)),off=add(mul(t1,-(c1[0]+c1[1])/2),mul(t2,-(c2[0]+c2[1])/2))
   return {h,point,n,p:add(add(point,off),mul(n,-e[0]-sink)),q}
+ }
+ // Turning ends are small, so a crosshair that comes close to a free one takes hold of it.
+ function axleNear(dir){
+  if(!mode.snap)return null
+  let e=eye(),best=null,near=.11,wall=target()
+  for(let b of bodies.values()){
+   if(!b.rb||!b.devs||b.mob||norm(sub(b.p,e))>7)continue
+   b.pieces.forEach((q,i)=>{
+    if(!hasHinge(q.m)||b.joints.some(j=>j.dev===i))return
+    let k=poseOf(b,i),ax=qRot(k.q,devAxis(q)),s=spanOf(q.f,devAxis(q)),p=add(add(k.p,qRot(k.q,q.c)),mul(ax,-(s[1]-s[0])/2)),d=sub(p,e),L=norm(d)
+    if(L>REACH||dot(ax,d)/L<-.25)return
+    let a=Math.acos(clip(dot(d,dir)/L,-1,1));if(a>=near||wall&&wall.t<L-.45&&wall.b!==b)return
+    near=a;best={b,i,p,n:mul(ax,-1),t:L,at:k,piece:q,local:toLocal(k,p),view:qRot(qInv(k.q),dir),axle:true}
+   })
+  }
+  return best
  }
  // How a plain piece would naturally be set: a wheel flat on its axle, a board flat, a stick standing up, a beam lying across.
  function naturalFrame(b,h,n,base){
@@ -362,7 +383,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   // Turn about the axis nearest to the player's own left-right or up-down.
   let s=pose();if(!s)return
   let frame=qMul(s.q,qInv(mode.turn)),want=axis==='x'?[cos(me.yaw),0,sin(me.yaw)]:axis==='z'?[sin(me.yaw),0,-cos(me.yaw)]:Y,l=qRot(qInv(frame),want),k=[0,1,2].reduce((a,i)=>abs(l[i])>abs(l[a])?i:a,0)
-  let n=[X,Y,Z][k];mode.turn=qNorm(qMul(qAxis(mul(n,Math.sign(l[k])),steps*PI/4),mode.turn))
+  let n=[X,Y,Z][k];mode.turn=qNorm(qMul(qAxis(mul(n,Math.sign(l[k])),steps*(mode.snap?PI/4:PI/12)),mode.turn))
  }
 
  // ---- swinging and breaking
@@ -405,7 +426,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
    scalePiece(q,[a,u,cross(a,u)],[k,1/sqrt(k),1/sqrt(k)]);renew(b);on('forge',{p:h.p,m:4});return
   }
   if(isDev(q.m)){
-   on('hit',{p:h.p,n:h.n,m:4});q.d=(q.d||0)+tool.power
+   on('hit',{p:h.p,n:h.n,m:4});q.d=(q.d||0)+blow(tool,4)*1.6
    if(q.d<60||h.b.pieces.length<2){if(!h.b.fixed)shove(h.b,dir);return}
    let b=lift(h.b);b.pieces[h.i].d=0;knock(b,h.i,mul(dir,2.5));history=[];on('split',{p:h.p,m:4});if(b.mob)on('kill',{p:h.p,mob:b.mob})
    return
@@ -413,7 +434,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   let job=plan(h)
   if(!job){on('thud',{p:h.p,n:h.n,m:q.m});return say('これ以上は小さく割れません')}
   let b=wake(h.b);read(b);q=b.pieces[h.i]
-  let force=tool.power*bite(tool,q.m);q.at={...job.plane,mode:mode.cut};q.d=job.got+force
+  let force=blow(tool,q.m);q.at={...job.plane,mode:mode.cut};q.d=job.got+force
   on('hit',{p:h.p,n:h.n,m:q.m,weak:bite(tool,q.m)<.5,left:max(0,1-q.d/job.need)})
   if(b.fixed&&q.m===0){let i=b.pieces.findIndex(x=>x.m===LEAF);if(i>=0)on('shed',{p:spotOf(b,i),few:true})}
   wearTool(tool,q.m)

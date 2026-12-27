@@ -207,7 +207,7 @@ const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
   for(let m of [A.MOTOR,A.BEARING,A.ENGINE]){
    let side=m===A.BEARING?[0,y+.7,-1.6]:m===A.MOTOR?[.6,y+.7,-2.2]:[-.6,y+.7,-2.2];s.warp([side[0]*3.2,s.land.height(side[0]*3.2,-2.2)+.05,m===A.BEARING?.2:-2.2]);s.spawn(m);s.mode.join=true;look(side);let b=s.join();assert.ok(b,'joins '+m+' '+say());s.run(.1)
    let i=b.pieces.findIndex(q=>q.m===m),ax=qRot(b.q,qRot(b.pieces[i].o,Y)),e=A.spanOf(b.pieces[i].f,qRot(b.pieces[i].o,Y)),end=add(s.spotOf(b,i),mul(ax,-(e[1]-e[0])/2)),n0=b.joints.length
-   s.spawn(0,'wheel');s.mode.join=true;s.mode.turn=m===A.BEARING?qAxis(X,PI/2):qAxis(Z,PI/2);look(end);let w=s.join();assert.ok(w,'wheel on '+m+' '+say());s.run(.1);assert.equal(w.joints.length,n0+1,'wheel turns on '+m)
+   s.spawn(0,'wheel');s.mode.join=true;look(add(end,[.05,.12,.05]));let w=s.join();assert.ok(w,'wheel on '+m+' '+say());s.run(.1);assert.equal(w.joints.length,n0+1,'wheel turns on '+m)
   }
   assert.equal([...s.bodies.values()].filter(b=>b.joints?.length).length,1)
   // Undo takes the last wheel off again.

@@ -13,7 +13,7 @@ const matterList=[
  {name:'葉',rho:6,hard:.05,tough:2,brittle:0,skin:[7,0xffffff],core:[7,0xffffff],burn:1,heat:.05},
  {name:'火薬',rho:2100,hard:.5,tough:1500,brittle:.35,skin:[8,0xffffff],core:[8,0xffffff],burn:.9,heat:.2},
  {name:'枯れ草',rho:26,hard:.03,tough:20,brittle:0,skin:[14,0xffe0a0],core:[14,0xffe0a0],burn:1,heat:.15},
- {name:'レンガ',rho:1900,hard:.6,tough:2600,brittle:.1,skin:[10,0xffa088],core:[5,0xff9a7a],burn:0,heat:.2},
+ {name:'レンガ',rho:1900,hard:.6,tough:2600,brittle:.1,skin:[10,0xcfaa9a],core:[5,0xff9a7a],burn:0,heat:.2},
  {name:'ガラス',rho:2400,hard:.7,tough:500,brittle:.4,skin:[15,0xbfeef0],core:[15,0xd8fbfb],burn:0,heat:.3},
  {name:'樹脂',rho:900,hard:.1,tough:200,brittle:.1,skin:[15,0xe8952a],core:[15,0xffb347],burn:.8,heat:.1},
  {name:'木の実',rho:700,hard:.1,tough:200,brittle:0,skin:[15,0xe0483c],core:[15,0xffe9b0],burn:0,heat:.4},
@@ -181,7 +181,9 @@ function cutPlane(b,i,point,view,mode){
  if(!ring)return null
  return {n,h,ring,p:point,area:polyArea(ring),grain:!!(mode&&ax.long&&q.m===0)}
 }
-const cutNeed=(m,plane)=>max(3,matterList[m].tough*plane.area*(plane.grain?.13:1)) // wood splits easily along the grain
+// Cracks run by themselves through big brittle blocks, so the work grows more slowly than the section.
+const crackArea=(m,a)=>matterList[m].brittle&&a>.012?.012*(a/.012)**.6:a
+const cutNeed=(m,plane)=>max(3,matterList[m].tough*crackArea(m,plane.area)*(plane.grain?.13:1)) // wood splits easily along the grain
 // Splits piece i in two along a plane and returns the resulting separate bodies.
 function splitPiece(b,i,{n,h}){
  let q=b.pieces[i],g=.002,a=carve(q.f,n,h-g),c=carve(q.f,mul(n,-1),-h-g)
@@ -267,6 +269,7 @@ function toolStats(b,grip,u,handle=-1){
   let e=spanOf(b.pieces[hit].f,u),body=crossRing(b.pieces[hit].f,u,(e[0]+e[1])/2),point=body&&area<polyArea(body)*.45
   if(point&&reach>.6&&power>best.power*1.25)best={...best,power,sharp,area,piece:hit,thrust:true}
  }
+ let front=b.pieces[best.piece];best.crush=E*(.25+matterList[front.m].hard)*clip(.62+front.mass*.13,.65,2)
  return {...best,u,E,w,time:.26+2.1/w,reach,I,lever:L,handle,hard:matterList[b.pieces[best.piece].m].hard}
 }
 // An everyday name for a made tool, from its shape alone.
@@ -280,6 +283,8 @@ function toolName(b,s){
  return mat+(mat.endsWith('の')||mat.length===1?'':'の')+'ハンマー'
 }
 // How much of a blow reaches a target: soft tools do little to hard things.
+// Brittle rock gives way to a heavy head as well as to an edge, so hammers have their use.
+const blow=(tool,m)=>(matterList[m].brittle?max(tool.power*.7,tool.crush||0):tool.power)*bite(tool,m)
 const bite=(tool,target)=>clip(tool.hard/matterList[target].hard*1.15,.12,1)
 const wearLimit=q=>matterList[q.m].tough*3+q.mass*900
 

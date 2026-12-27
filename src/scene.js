@@ -51,6 +51,7 @@ function sceneView(canvas,options={}){
 
  const black=C(0x010208),farDim=[];far.traverse(m=>{if(m.material)farDim.push(m.material)})
  // ---- ground
+ const waterU={time:{value:0},map:{value:null},on:{value:0}}
  const names=['ground_grass','ground_sand','ground_frost','ground_moss','ground_vent','ground_rock','ground_dirt']
  const plain=[0x9cc95a,0xe0b26a,0xdfeaf0,0x66a37c,0x5a4a48,0x8d97a3,0xbd9868].map(C),uniforms={}
  names.forEach((n,i)=>{uniforms['k'+i]={value:plain[i].clone()};uniforms['g'+i]={value:textures.get(n==='ground_vent'?'ground_rock':n)}
@@ -58,14 +59,20 @@ function sceneView(canvas,options={}){
   else textures.get(n,()=>uniforms['k'+i].value.setScalar(n==='ground_frost'?1.08:n==='ground_dirt'?1.25:n==='ground_rock'?1.4:1.05))})
  const groundMat=new T.MeshLambertMaterial()
  groundMat.onBeforeCompile=s=>{
-  Object.assign(s.uniforms,uniforms)
+  Object.assign(s.uniforms,uniforms,{gT:waterU.time})
   s.vertexShader='attribute vec4 splat;attribute vec3 extra;varying vec4 vS;varying vec3 vE;varying vec3 vP;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvS=splat;vE=extra;vP=(modelMatrix*vec4(transformed,1.)).xyz;')
-  s.fragmentShader='varying vec4 vS;varying vec3 vE;varying vec3 vP;'+names.map((_,i)=>'uniform sampler2D g'+i+';uniform vec3 k'+i+';').join('')+'\n'+s.fragmentShader.replace('#include <map_fragment>',`
+  s.fragmentShader='uniform float gT;varying vec4 vS;varying vec3 vE;varying vec3 vP;'+names.map((_,i)=>'uniform sampler2D g'+i+';uniform vec3 k'+i+';').join('')+'\n'+s.fragmentShader.replace('#include <map_fragment>',`
    vec2 u=vP.xz/4.;
    vec3 c=texture2D(g0,u).rgb*k0*vS.x+texture2D(g1,u).rgb*k1*vS.y+texture2D(g2,u).rgb*k2*vS.z+texture2D(g3,u).rgb*k3*vS.w+texture2D(g4,u).rgb*k4*vE.x;
    c=mix(c,texture2D(g5,u*.5).rgb*k5*mix(1.,1.5,vS.z),vE.y);c=mix(c,texture2D(g6,u).rgb*k6,vE.z);
    float macro=texture2D(g0,vP.xz/64.).g*.5+texture2D(g3,vP.zx/32.).g*.5;
-   diffuseColor.rgb=c*(.74+macro*.55);`)
+   c*=.74+macro*.55;
+   // Wet ground and a soft breathing line of foam where land meets water.
+   float tide=.05+.045*sin(gT*.9+vP.x*.35+vP.z*.27),near_=1.-smoothstep(.0,.5,abs(vP.y-.02));
+   c*=mix(1.,.66,smoothstep(.42,.05,vP.y));
+   float foam=smoothstep(.075,.0,abs(vP.y-tide))*(.55+.45*sin(vP.x*3.1+sin(vP.z*2.3)*2.+gT*.7));
+   c=mix(c,vec3(.86,.96,.97),clamp(foam,0.,1.)*.75*near_);
+   diffuseColor.rgb=c;`)
  }
  const ease=(a,b,x)=>{let t=clip((x-a)/(b-a),0,1);return t*t*(3-2*t)}
  function paint(x,z,h,steep){
@@ -115,7 +122,6 @@ function sceneView(canvas,options={}){
   }
   for(let a of [p,nr,sp,ex])a.needsUpdate=true
  }
- const waterU={time:{value:0},map:{value:null},on:{value:0}}
  const water=new T.Mesh(new T.PlaneGeometry(2400,2400).rotateX(-PI/2),new T.MeshPhongMaterial({color:0x2fb7bd,transparent:true,opacity:.84,shininess:120,specular:0x88aabb}))
  water.material.onBeforeCompile=s=>{
   Object.assign(s.uniforms,{wT:waterU.time,wM:waterU.map,wO:waterU.on})
@@ -229,12 +235,12 @@ function sceneView(canvas,options={}){
  }
  const M=new T.Matrix4(),Q=new T.Quaternion(),E=new T.Euler(),S=V(1,1,1),Vt=V(0,0,0)
  function plants(cx,cz){
-  let spots=[],cells=[],x0=cx*CHUNK,z0=cz*CHUNK
+  let spots=[],cells=[],x0=cx*CHUNK,z0=cz*CHUNK,floors=sim.land.landmarks(x0,z0).filter(m=>m.kind!=='sky'&&m.kind!=='space'&&hypot(m.x-x0,m.z-z0)<60)
   for(let i=0;i<620;i++){
    let r=k=>wildRandom(cx*977+i,cz*613+k,91),x=r(1)*CHUNK,z=r(2)*CHUNK,h=sim.land.height(x0+x,z0+z)
    if(h<-.35)continue
    let c=sim.land.climate(x0+x,z0+z),pick=r(3),type=-1,size=.5
-   if(hypot(x0+x,z0+z+4)<6)continue
+   if(hypot(x0+x,z0+z+4)<6||floors.some(m=>max(abs(m.x-x0-x),abs(m.z-z0-z))<(m.kind==='wreck'?1.5:5.1)))continue
    if(h<.45){if(pick<.2&&c[1]+c[2]+c[4]<.5){type=12;size=1.3}}
    else{
     let k=0,s=0,q=r(4);for(k=0;k<5;k++){s+=c[k];if(q<s)break}

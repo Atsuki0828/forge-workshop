@@ -31,7 +31,7 @@ const {play,qRot,add,sub,packBody}=new Function(html.split('<script>')[1].split(
    for(let i=0;i<all.length;i++)for(let j=0;j<i;j++){let p=all[i],q=all[j],ox=Math.min(p.x+p.w,q.x+q.w)-Math.max(p.x,q.x),oy=Math.min(p.y+p.h,q.y+q.h)-Math.max(p.y,q.y);assert.ok(ox<=10||oy<=10,[w,h,name,'overlap',p.t,q.t,Math.round(ox),Math.round(oy)].join())}
   }
   check('holding');press('くっつける');check('joining');press('やめる');press('置く');check('empty')
-  for(let p of ['pause','settings','help','book','map','confirm','title']){g.open(p);check(p)}
+  for(let p of ['pause','settings','help','book','map','backup','confirm','title']){g.open(p);check(p)}
   g.open('');s.undo();run(1);if(!s.hand.b){let q=[...s.bodies.values()].find(b=>!b.fixed&&b.pieces[0].m===1);s.warp([q.p[0],s.land.height(q.p[0],q.p[2]+1.2)+.05,q.p[2]+1.2]);run(3);look(q.p);run(1);assert.ok(s.grab(),'take it again')}
  }
  // Pouch: put away, take out, swap, and remember across a save.

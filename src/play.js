@@ -17,7 +17,7 @@ function play(canvas,host,R){
  // ---- hints: a suggested order, never a requirement
  const hints=[
   ['stone','足もとの石に照準を合わせて「持つ」','まず、石を拾ってみよう'],
-  ['chip','石を持ったまま、別の大きな石を「振る」で叩く','石を割って、刃になる薄い破片を作ろう'],
+  ['chip','石を持ったまま、別の小石を「振る」で叩く','石を割ると、刃になる薄い破片ができる'],
   ['axe','枝の先に照準を合わせ「くっつける」→位置を見て決定','枝の先に石を付けると石斧になる'],
   ['grip','石斧を「持つ」と、自動で柄の端を握る。「持ち替え」で変えられる','できた石斧を持ってみよう'],
   ['tree','木の幹を石斧で叩く。黄色い輪が切れる場所','木を切り倒そう'],
@@ -54,6 +54,7 @@ function play(canvas,host,R){
   if(kind==='ignite')doneStep('fire')
   if(kind==='smelt'&&o.m===4)doneStep('iron')
   if(kind==='forge')doneStep('forge')
+  if(kind==='kill'&&o.mob!=='slime')say(o.mob==='drone'?'ドローンを倒した！ 落ちた部品を拾おう':'ロボットが壊れた！ 落ちた部品を拾おう')
   if(kind==='eat')doneStep('eat')
   if(kind==='grab'&&o.b.pieces.some(q=>isDev(q.m)))doneStep('part')
   if(kind==='join'&&o.b.joints?.length)doneStep('hinge')
@@ -173,7 +174,7 @@ function play(canvas,host,R){
  function seek(){
   let k=hint()?.[0];if(!k||!set.hint)return null
   let hb=sim.hand.b,has=(b,m)=>b.pieces.some(q=>q.m===m),one=(b,m)=>b.pieces.length===1&&b.pieces[0].m===m&&!b.pieces[0].r,test={
-   stone:b=>one(b,1)&&b.mass<9,chip:b=>one(b,1)&&(!hb||has(hb,1)?b.mass>9:b.mass<9),
+   stone:b=>one(b,1)&&b.mass<9,chip:b=>one(b,1)&&b.mass<9&&b.mass>1.2,
    axe:b=>hb&&has(hb,0)&&!has(hb,1)?one(b,1)&&b.mass<9:hb?one(b,0)&&b.mass<4:one(b,1)&&b.mass<6,
    grip:b=>!b.fixed&&has(b,0)&&has(b,1),tree:b=>b.fixed&&has(b,LEAF),plank:b=>!b.fixed&&has(b,0)&&b.mass>12&&!hb?.pieces.every(q=>q.m===0),
    fire:b=>hb&&has(hb,3)?one(b,HAY)||false:one(b,3)&&b.mass<30,iron:b=>one(b,2),forge:b=>has(b,4)&&b.pieces.some(q=>q.T>650),eat:b=>one(b,FRUIT)
@@ -241,7 +242,7 @@ function play(canvas,host,R){
   if(b&&!m.join){
    let s=sim.hand.stats,ww=min(260,Rt-L-20),off=norm(sub(O,sim.hand.grip))
    rect(L+10,y,ww,42,'#0d2436c0',13);if(b.pieces.length>1||sim.hand.stats.handle>=0)btn('持ち替え',L+ww-56,y+6,60,30,()=>sim.regrip(),false,11);label(nameOf(b)+'  '+kg(b.mass),L+22,y+13,12,paper,'left',ww-84)
-   label('威力 '+round(s.power)+'　1振り '+s.time.toFixed(1)+'秒　'+(b.pieces[0].T>50||b.pieces[0].fu?round(max(...b.pieces.map(q=>q.T||0)))+'℃':'重心まで '+round(off*100)+'cm'),L+22,y+30,11,mint,'left',ww-84)
+   label('威力 '+round(blow(s,0))+(s.crush?'（岩 '+round(blow(s,1))+'）':'')+'　1振り '+s.time.toFixed(1)+'秒　'+(b.pieces[0].T>50||b.pieces[0].fu?round(max(...b.pieces.map(q=>q.T||0)))+'℃':''),L+22,y+30,11,mint,'left',ww-84)
    let q=b.pieces[s.piece],k=(q.w||0)/wearLimit(q);if(k>.5)rect(L+22,y+38,(ww-90)*(1-k),3,k>.8?red:gold,1.5)
   }
   pointer();slots(L,Rt,D)
@@ -252,14 +253,15 @@ function play(canvas,host,R){
    let q=h.piece,t=q.m===LEAF?'葉':nameOf(h.b)+'  '+kg(h.b.mass),ww=measureText(t,12)+22
    rect(cx-ww/2,cy+20,ww,22,'#0d2436c8',11);label(t,cx,cy+31,12,paper,'center')
    let info=isDev(q.m)&&devModes[q.m]&&!h.b.mob?modeName(q)+(q.m===BATTERY?'':''):q.m===BATTERY?'残り '+round((q.e||0)/devFull[BATTERY]*100)+'%':q.fu?'燃えている '+round(q.T||0)+'℃':q.T>50?round(q.T)+'℃'+(q.m===2&&q.T<600?'（600℃で鉄に）':''):q.co?'防錆済み':q.m===FRUIT&&q.r?'育っている':''
+   if(h.b.mob&&isDev(q.m)&&b){let n=Math.ceil((60-(q.d||0))/max(1,blow(sim.hand.stats,4)*1.6));info='あと '+max(1,n)+' 回でこの部品が外れる'}
    if(info&&!plan)label(info,cx,cy+54,11.5,gold,'center')
    if(plan){
     rect(cx-44,cy+47,88,8,'#0d2436d0',4);rect(cx-43,cy+48,max(4,86*min(1,plan.got/plan.need)),6,gold,3)
-    let p=b?sim.hand.stats.power*bite(sim.hand.stats,q.m):0,n=Math.ceil((plan.need-plan.got)/max(.1,p));label(n>40?'この道具では歯が立たない':'あと '+n+' 回で切れる',cx,cy+66,11.5,n>40?red:gold,'center')
+    let p=b?blow(sim.hand.stats,q.m):0,n=Math.ceil((plan.need-plan.got)/max(.1,p));label(n>40?'この道具では歯が立たない':'あと '+n+' 回で切れる',cx,cy+66,11.5,n>40?red:gold,'center')
    }
   }
   if(m.join&&ghost){
-   let msg=ghost.free?'くっつける場所に照準を合わせる':ghost.h.b?'この位置にくっつける':'地面に固定する',ww=measureText(msg,12.5)+24
+   let msg=ghost.free?'くっつける場所に照準を合わせる':ghost.h.axle?'回る軸に付ける':ghost.h.b?'この位置にくっつける':'地面に固定する',ww=measureText(msg,12.5)+24
    rect(cx-ww/2,cy+70,ww,26,'#0d2436d8',13);label(msg,cx,cy+83,12.5,ghost.free?muted:mint,'center')
    // centre of mass once joined
    let parts=[[b.mass,ghost.p]];if(ghost.h?.b)parts.push([ghost.h.b.mass,ghost.h.b.p])
@@ -270,7 +272,7 @@ function play(canvas,host,R){
   let X=Rt-58,Y=D-64,want=set.hint&&hint()?.[0]
   if(m.join){
    knob('決定','check',X,Y,38,()=>sim.join(),!!ghost&&!ghost.free);knob('やめる','close',X-78,Y+12,26,()=>{m.join=false})
-   knob('横に回す','spinY',X,Y-78,27,()=>sim.turn('y'));knob('縦に回す','spinX',X-66,Y-54,27,()=>sim.turn('x'));knob('ひねる','spinZ',X-66,Y-114,27,()=>sim.turn('z'));knob(m.snap?'吸着 ON':'吸着 OFF','magnet',X,Y-140,27,()=>{m.snap=!m.snap},m.snap)
+   knob('横に回す','spinY',X,Y-78,27,()=>sim.turn('y'));knob('縦に回す','spinX',X-66,Y-54,27,()=>sim.turn('x'));knob('ひねる','spinZ',X-66,Y-114,27,()=>sim.turn('z'));knob(m.snap?'吸着 45°':'自由 15°','magnet',X,Y-140,27,()=>{m.snap=!m.snap},m.snap)
   }else if(b){
    knob('振る','swing',X,Y,38,'swing',!!keys.swing);knob('置く','put',X-78,Y+12,27,()=>sim.put())
    knob('くっつける','join',X-66,Y-54,28,()=>{m.join=true;m.turn=qId},false,want==='axe'&&b.pieces.some(q=>q.m!==0)||want==='fix');knob('ジャンプ','jump',X,Y-78,26,'jump')
@@ -296,9 +298,9 @@ function play(canvas,host,R){
  function card(w,h){c.fillStyle='#06162480';c.fillRect(0,0,W,H);w=min(right()-inL-20,w);h=min(base()-inT-16,h);let x=(inL+right()-w)/2,y=(inT+base()-h)/2;rect(x,y,w,h,'#0f2638f8',20,'#ffffff22');return [x,y,w,h]}
  function list(items,x,y,w,h,cols){let rows=Math.ceil(items.length/cols),r=min(54,h/rows),cw=(w-(cols-1)*8)/cols;items.forEach(([t,fn,on],i)=>btn(t,x+(i%cols)*(cw+8),y+floor(i/cols)*r,cw,r-7,fn,on,13.5))}
  function pause(){
-  let cols=H<560?2:1,[x,y,w,h]=card(cols>1?560:400,cols>1?330:580)
+  let cols=H<560?2:1,[x,y,w,h]=card(cols>1?560:400,cols>1?330:620)
   label('メニュー',x+18,y+28,19);label(saveFail?'この端末では保存できません':'自動で保存されます',x+18,y+54,12,saveFail?red:muted)
-  list([['ゲームに戻る',()=>open_(''),true],[sim.rules.creative?'通常モードにする':'クリエイティブモードにする',()=>{sim.rules.creative=!sim.rules.creative;sim.me.hp=100;say(sim.rules.creative?'ダメージなし、素材と設計図が無料、ジャンプ長押しで上昇':'通常モードに戻りました');open_('')},sim.rules.creative],[sim.rules.peace?'敵：出ない':'敵：出る',()=>{sim.rules.peace=!sim.rules.peace}],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['地図',()=>open_('map')],['復活地点へ帰る',()=>{sim.warp(sim.homeSpot());wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
+  list([['ゲームに戻る',()=>open_(''),true],[sim.rules.creative?'通常モードにする':'クリエイティブモードにする',()=>{sim.rules.creative=!sim.rules.creative;sim.me.hp=100;say(sim.rules.creative?'ダメージなし、素材と設計図が無料、ジャンプ長押しで上昇':'通常モードに戻りました');open_('')},sim.rules.creative],[sim.rules.peace?'敵：出ない':'敵：出る',()=>{sim.rules.peace=!sim.rules.peace}],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['地図',()=>open_('map')],['復活地点へ帰る',()=>{sim.warp(sim.homeSpot());wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['セーブの書き出し・読み込み',()=>open_('backup')],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
  }
  function settings(){
   let [x,y,w,h]=card(420,540),X=x+14,b=w-28,step=(h-52)/10.2
@@ -385,6 +387,13 @@ function play(canvas,host,R){
   if(n>1){btn('‹',x+14,y+h-46,50,36,()=>{sheet=(sheet+n-1)%n});btn('›',x+w-64,y+h-46,50,36,()=>{sheet=(sheet+1)%n});btn('閉じる',x+72,y+h-46,w-144,36,()=>open_(''),true)}
   else btn('閉じる',x+14,y+h-46,w-28,36,()=>open_(''),true)
  }
+ function backup(){
+  let [x,y,w,h]=card(420,300)
+  label('セーブの書き出し・読み込み',x+18,y+30,17,paper,'left',w-36)
+  wrap('世界はこのブラウザの中だけに保存されます。ファイルに書き出しておくと、消えたときや別の端末で読み込めます。読み込むと、今の世界は置きかわります。',w-40,12.5).forEach((t,i)=>label(t,x+20,y+62+i*18,12.5,muted,'left',w-36))
+  btn('ファイルに書き出す',x+16,y+h-152,w-32,42,()=>{save();host.exportSave?.().then(()=>say('書き出しました'),()=>say('書き出せませんでした'))},true)
+  btn('ファイルから読み込む',x+16,y+h-104,w-32,42,()=>host.importSave?.().catch(e=>say(e?.message||'読み込めませんでした')));btn('戻る',x+16,y+h-54,w-32,40,()=>open_('pause'))
+ }
  function confirm_(){
   let [x,y,w,h]=card(400,220)
   label('世界を作り直しますか？',x+w/2,y+44,18,paper,'center',w-20);wrap('作った物と設計図は全て消え、元に戻せません。別の地形の世界になります。',w-50,13).forEach((t,i)=>label(t,x+w/2,y+80+i*20,13,muted,'center',w-30))
@@ -399,7 +408,7 @@ function play(canvas,host,R){
   let w=min(290,W-60),y=base()-(compact()?112:182)
   btn(resumed?'つづきから':'はじめる',(W-w)/2,y,w,56,()=>open_(''),true,18);btn('設定',(W-w)/2,y+66,w/2-4,40,()=>{back='title';open_('settings')});btn('遊び方',W/2+4,y+66,w/2-4,40,()=>{back='title';open_('help')})
  }
- const pages={map,pause,settings,help,book,confirm:confirm_,stock:stockPage,title}
+ const pages={map,backup,pause,settings,help,book,confirm:confirm_,stock:stockPage,title}
 
  function frame(dt){
   time+=dt;hit=[];shake*=exp(-dt*6)
@@ -528,6 +537,21 @@ async function launchPlay(canvas){
   picture:n=>pictures[n],unlock:()=>{if(locked())document.exitPointerLock()},
   keep:s=>{try{localStorage.setItem('forge-sandbox-settings',JSON.stringify(s))}catch{}},
   save:p=>db?chestDo(db,'readwrite',s=>{for(let k in p.chunks)s.put(p.chunks[k],'c:'+k);s.put(p.meta,'meta')}):Promise.reject(),
+  async exportSave(){
+   let [k,v]=await Promise.all([chestDo(db,'readonly',s=>s.getAllKeys()),chestDo(db,'readonly',s=>s.getAll())]),url=URL.createObjectURL(new Blob([JSON.stringify({forge:1,k,v})],{type:'application/json'})),a=document.createElement('a')
+   a.href=url;a.download='forge-save.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),20000)
+  },
+  importSave:()=>new Promise((yes,no)=>{
+   let f=document.createElement('input');f.type='file';f.accept='.json,application/json'
+   f.onchange=async()=>{try{
+    let d=JSON.parse(await f.files[0].text()),i=d.k?.indexOf('meta')
+    if(d.forge!==1||!Array.isArray(d.k)||!Array.isArray(d.v)||d.k.length!==d.v.length||i<0)throw Error('FORGE のセーブファイルではありません')
+    // Try it before touching what is there now.
+    let t={chunks:{}};d.k.forEach((x,j)=>{if(x==='meta')t.meta=d.v[j];else t.chunks[String(x).slice(2)]=d.v[j]});sandbox(RAPIER,{saved:structuredClone(t)})
+    host.save=()=>Promise.resolve();await chestDo(db,'readwrite',s=>{s.clear();d.k.forEach((x,j)=>s.put(d.v[j],String(x)))});location.reload();yes()
+   }catch(e){no(Error(e.message.startsWith('FORGE')?e.message:'ファイルを読み込めませんでした'))}}
+   f.click()
+  }),
   wipe:()=>db&&chestDo(db,'readwrite',s=>s.clear()).catch(()=>{}),bench:()=>location.search='bench=1'}
  let app
  try{app=play(canvas,host,RAPIER)}
