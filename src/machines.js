@@ -208,6 +208,7 @@ function machines(S){
   if(low&&k.list.length>=4&&land.height(k.p[0],k.p[2])<0){
    if(k.hull===undefined)k.hull=hullGrid(b,k)
    let air=k.hull&&trapped(k.hull,up,t.y)
+   if(k.hull)k.hull.volume=air?.V||0
    if(air){
     wetV+=air.V
     k.rb.applyImpulseAtPoint({x:0,y:1000*S.gravity(0)*air.V*dt,z:0},vec(add(o,qRot(q,air.c))),false)
@@ -302,4 +303,32 @@ function machines(S){
   return g
  }
  return {tick,ctl,trouble,gauge,wire,electric}
+}
+
+// Horizontal sections of dry cells cut holes in the rendered water plane.
+// Use the flood solve's own grid, including separate watertight compartments.
+function drySections(sim,emit){
+ for(let b of sim.bodies.values())for(let k of b.isle||[]){
+  let g=k.hull
+  if(!g?.volume)continue
+  let q=qMul(k.q,g.frame),up=qRot(qInv(q),Y),v=up.map(abs)
+  for(let {p,d,i} of g.cells){
+   if(g.wet[i])continue
+   let y=k.p[1]+dot(p,up)
+   if(abs(y)>dot(d,v)*.5+1e-7)continue
+   let points=[],center=add(k.p,qRot(q,p))
+   for(let a=0;a<3;a++){
+    if(v[a]<1e-7)continue
+    let u=(a+1)%3,t=(a+2)%3
+    for(let j=-1;j<=1;j+=2)for(let l=-1;l<=1;l+=2){
+     let r=[0,0,0];r[u]=j*d[u]/2;r[t]=l*d[t]/2;r[a]=-(y+dot(r,up))/up[a]
+     if(abs(r[a])<=d[a]/2+1e-7)points.push(add(center,qRot(q,r)))
+    }
+   }
+   if(points.length<3)continue
+   let mid=mean(points)
+   points.sort((a,b)=>Math.atan2(a[2]-mid[2],a[0]-mid[0])-Math.atan2(b[2]-mid[2],b[0]-mid[0]))
+   emit(points)
+  }
+ }
 }

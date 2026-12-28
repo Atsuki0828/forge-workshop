@@ -39,7 +39,7 @@ function play(canvas,host,R){
 
  // ---- hints: a suggested order, never a requirement
  const hints=[
-  ['stone','足もとの石に照準を合わせて「持つ」','まず、石を拾ってみよう'],
+  ['stone',host.touch?'石に照準を合わせて「持つ」。石を直接タップしても拾えます':'Lで石を見て、Eで拾う','まず、石を拾ってみよう'],
   ['chip','石を持ったまま、別の小石を「振る」で叩く','石を割ると、刃になる薄い破片ができる'],
   ['axe','枝の先に照準を合わせ「くっつける」→位置を見て決定','枝の先に石を付けると石斧になる'],
   ['grip','石斧を「持つ」と、自動で柄の端を握る。「持ち替え」で変えられる','できた石斧を持ってみよう'],
@@ -58,7 +58,7 @@ function play(canvas,host,R){
   ['fly','翼は少し上向きに、プロペラは少しねじって付ける','空を飛ぼう。「上昇」で機首が上がる'],
   ['space','空中遺跡のロケットエンジンを上向きに付ける','宇宙を目指そう']
  ]
- const doneStep=k=>{if(!sim.done[k]){sim.done[k]=1;if(set.hint&&!page)audio?.play('loot')}}
+ const doneStep=k=>{if(!sim.done[k]){sim.done[k]=1;goalAt=0;goal=null;if(set.hint&&!page)audio?.play('loot')}}
  const goalName={stone:'石を拾う',chip:'石を割る',axe:'石斧を作る',grip:'石斧を持つ',tree:'木を切る',plank:'板を作る',fix:'地面に固定',book:'設計図に登録',fire:'火を起こす',iron:'鉄を作る',forge:'鉄を鍛える',eat:'食べる',part:'部品を集める',hinge:'車輪を付ける',ride:'車に乗る',power:'電気を使う',fly:'空を飛ぶ',space:'宇宙へ行く'}
  let chosen=''
  const hint=()=>hints.find(h=>h[0]===chosen&&!sim.done[chosen])||hints.find(h=>!sim.done[h[0]])
@@ -73,7 +73,7 @@ function play(canvas,host,R){
   if(!sim)return
   if(kind==='grab'){if(o.b.pieces.some(q=>q.m===1))doneStep('stone');if(o.axe)doneStep('grip')}
   if(kind==='split'){if(o.m===1||o.m===2||o.m===3)doneStep('chip');if(o.tree)doneStep('tree');if(o.m===0&&!o.tree&&sim.mode.cut)doneStep('plank')}
-  if(kind==='join'){if(o.ground)doneStep('fix');else if(new Set(o.b.pieces.map(q=>q.m)).size>1&&!o.b.fixed)doneStep('axe')}
+  if(kind==='join'){if(o.ground)doneStep('fix');else if(!o.b.fixed&&o.b.pieces.some(q=>q.m===0)&&o.b.pieces.some(q=>q.m===1))doneStep('axe')}
   if(kind==='hurt'&&set.shake)shake=min(1,shake+.5)
   if(kind==='explode'&&set.shake)shake=min(1.6,shake+1.4*clip(1-away/40,0,1))
   if(kind==='ignite')doneStep('fire')
@@ -99,7 +99,7 @@ function play(canvas,host,R){
   view.resize(w,h,host.dpr||1)
   if(turned)reset()
  }
- function reset(){hit=[];keys={};touches.clear();pinch=null;jumpBuffer=0;looking=false}
+ function reset(){focus=null;hit=[];keys={};touches.clear();pinch=null;jumpBuffer=0;looking=false}
  const right=()=>W-inR,base=()=>H-inB,tall=()=>W<H,compact=()=>H<500
  let magnification=1,pinch=null,jumpBuffer=0
  const zoom=factor=>{if(!page)magnification=clip(magnification*factor,1,3)}
@@ -200,7 +200,16 @@ function play(canvas,host,R){
   sim.pouch.forEach((s,i)=>{let X=x+i*(w+g);rect(X,y,w,w,s?'#17384ee8':'#0d243699',10,s?'#ffffff44':'#ffffff1c');if(s)thumb(s.s,X+3,y+3,w-6);else label('＋',X+w/2,y+w/2,15,'#ffffff44','center');if(!host.touch)label(i+1,X+7,y+8,9.5,muted);hit.push({t:'腰袋'+(i+1),x:X,y,w,h:w,fn:()=>sim.pocket(i)})})
  }
  // Points at the thing the current hint talks about.
- let goal=null,goalAt=0
+ let goal=null,goalAt=0,focus=null
+ function focusGoal(){
+  let b=seek()
+  if(!b)return say('近くに対象がありません')
+  let p=b.p.slice()
+  if(b.fixed&&b.pieces.length>3)p[1]=sim.land.height(p[0],p[2])+1.1
+  let d=sub(p,sim.eye()),me=sim.me,a=Math.atan2(d[0],-d[2])-me.yaw
+  focus={yaw:me.yaw+Math.atan2(sin(a),cos(a)),pitch:clip(Math.atan2(d[1],hypot(d[0],d[2])),-1.45,1.45)}
+  if(norm(d)>REACH)say('矢印の方向へ、もう少し近づいてください')
+ }
  function seek(){
   let k=hint()?.[0];if(!k||!set.hint)return null
   let hb=sim.hand.b,has=(b,m)=>b.pieces.some(q=>q.m===m),one=(b,m)=>b.pieces.length===1&&b.pieces[0].m===m&&!b.pieces[0].r,test={
@@ -222,7 +231,7 @@ function play(canvas,host,R){
   return best
  }
  function pointer(){
-  if(time>goalAt){goalAt=time+.4;goal=seek()}
+
   if(!goal)return
   let b=goal,p=b.place?b.p:add(b.p,[0,b.fixed&&b.pieces.length>3?-max(0,b.p[1]-sim.land.height(b.p[0],b.p[2])-1.3):.18+longAxis(b.pieces[0].f).size*.3,0]),[u,v,z]=project(p),d=norm(sub(b.p,sim.me.p)),t=sin(time*5)*4
   if(sim.aim()?.b===b)return
@@ -283,9 +292,16 @@ function play(canvas,host,R){
   if(sim.rules.creative)knob('素材','grab',Rt-32,T+86,23,()=>open_('stock'));else if(sim.history())knob('1手戻す','undo',Rt-32,T+86,23,()=>sim.undo())
   let y=T+64+way(Rt,T),step=set.hint&&(!sim.rules.creative||chosen)&&hint()
   if(magnification>1.005)y=max(y,T+98)
+  if(step&&!m.join&&!sim.done.pin&&(time>goalAt||goal&&!goal.rb&&!goal.place)){goalAt=time+.4;goal=seek()}
   if(step&&!m.join&&!(compact()&&b)){
    let ww=min(compact()?300:330,Rt-L-(y<T+111?70:20)),lines=wrap(step[1],ww-26,12.5)
-   rect(L+10,y,ww,30+lines.length*17,'#0d2436d8',13);label(step[2],L+22,y+15,11,gold,'left',ww-26);lines.forEach((t,i)=>label(t,L+22,y+34+i*17,12.5,paper,'left',ww-26));y+=38+lines.length*17
+   let assist=goal&&!sim.done.pin&&h?.b!==goal
+   rect(L+10,y,ww,30+lines.length*17,'#0d2436d8',13)
+   if(assist){
+    label(host.touch?'ここを押して見る':'L  見る',L+ww-2,y+15,11,mint,'right',90)
+    hit.push({t:'目標を見る',x:L+10,y,w:ww,h:30+lines.length*17,fn:focusGoal})
+   }
+   label(step[2],L+22,y+15,11,gold,'left',ww-(assist?119:26));lines.forEach((t,i)=>label(t,L+22,y+34+i*17,12.5,paper,'left',ww-26));y+=38+lines.length*17
   }
   if(b&&!m.join){
    let s=sim.hand.stats,ww=min(260,Rt-L-20),off=norm(sub(O,sim.hand.grip))
@@ -542,6 +558,7 @@ function play(canvas,host,R){
  }
  function title(){
   let g=c.createLinearGradient(0,0,0,H);g.addColorStop(0,'#0a2136a0');g.addColorStop(.45,'#0a213610');g.addColorStop(1,'#0a2136b0');c.fillStyle=g;c.fillRect(0,0,W,H)
+  if(view.software)label('軽量3D表示',W/2,inT+18,11,muted,'center')
   let logo=host.picture?.('logo'),top=inT+(H-inT)*(compact()?.24:.24)
   if(logo){let w=min(W*.84,440,(compact()?H*.38:9e9)*logo.width/logo.height),h=w*logo.height/logo.width;c.drawImage(logo,(W-w)/2,top-h/2,w,h)}
   else label('FORGE 風の開拓地',W/2,top,34,gold,'center')
@@ -555,6 +572,11 @@ function play(canvas,host,R){
   time+=dt;hit=[];shake*=exp(-dt*6)
   let m=sim.mode
   if(!page){
+   if(focus){
+    let a=min(1,dt*14),me=sim.me
+    me.yaw+=(focus.yaw-me.yaw)*a;me.pitch+=(focus.pitch-me.pitch)*a
+    if(abs(me.yaw-focus.yaw)+abs(me.pitch-focus.pitch)<.001)focus=null
+   }
    back=''
    let stick=held('joy')
    sim.step(dt,{up:keys.w||keys.up||max(0,-(stick?.dy||0)),down:keys.s||keys.down||max(0,stick?.dy||0),left:keys.a||keys.left||max(0,-(stick?.dx||0)),right:keys.d||keys.right||max(0,stick?.dx||0),run:keys.shift||stick?.run,jump:keys[' ']||held('jump')||jumpBuffer>0})
@@ -584,7 +606,7 @@ function play(canvas,host,R){
  // ---- input. down/move/up take visible pixels
  let chirp=2,wasWet=false,battleAt=-1,lookAt=-9,looking=false
  function held(type){for(let p of touches.values())if(p.type===type)return p}
- function look(dx,dy,k){lookAt=time;k*=(set.speed||1)/magnification;sim.me.yaw+=dx*k*(set.flipX?-1:1);sim.me.pitch=clip(sim.me.pitch+dy*k*(set.flipY?-1:1),-1.45,1.45)}
+ function look(dx,dy,k){focus=null;lookAt=time;k*=(set.speed||1)/magnification;sim.me.yaw+=dx*k*(set.flipX?-1:1);sim.me.pitch=clip(sim.me.pitch+dy*k*(set.flipY?-1:1),-1.45,1.45)}
  function down(id,x,y){
   audio?.unlock();x/=fitK;y/=fitK
   let b=hit.slice().reverse().find(q=>x>=q.x&&x<q.x+q.w&&y>=q.y&&y<q.y+q.h)
@@ -649,6 +671,7 @@ function play(canvas,host,R){
   if(page)return
   let m=sim.mode
   if(k==='0')magnification=1
+  if(k==='l'&&!sim.me.ride)focusGoal()
   if(k==='f'){if(sim.me.ride)sim.leave();else if(!sim.sit())sim.setting()}
   if(sim.me.ride){if(k==='r')sim.upright();return}
   if(k==='e'){if(sim.hand.b){m.join=!m.join;m.turn=qId}else sim.grab()}
@@ -703,7 +726,7 @@ async function launchPlay(canvas){
  const make=(w,h)=>{let c=document.createElement('canvas');c.width=w;c.height=h;return c}
  const files=typeof assetFiles==='undefined'?[]:assetFiles,pictures={}
  for(let f of files)if(f.startsWith('logo')){let i=new Image();i.onload=()=>pictures.logo=i;i.src=assetData[f]||'assets/'+f}
- const stage=document.createElement('canvas');canvas.before(stage)
+ let stage=document.createElement('canvas');canvas.before(stage)
  stage.style.cssText='position:fixed;left:0;top:0;touch-action:none'
  canvas.style.cssText='position:fixed;left:0;top:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none'
  const note=(...lines)=>{
@@ -712,8 +735,14 @@ async function launchPlay(canvas){
  }
  note('読み込み中…')
  let view
- try{view=sceneView(stage,{files,base:'assets/'})}
- catch(e){console.log(e);return note('この端末のブラウザでは3D表示（WebGL）を開始できません。','別のブラウザか、URLの末尾に ?bench=1 を付けた精密工作モードをお使いください。')}
+ if(!new URLSearchParams(location.search).has('software')){
+  try{view=sceneView(stage,{files,base:'assets/'})}
+  catch(e){console.warn('WebGL unavailable, using software view',e)}
+ }
+ if(!view){
+  let fresh=document.createElement('canvas');fresh.style.cssText=stage.style.cssText
+  stage.replaceWith(fresh);stage=fresh;view=softwareView(stage)
+ }
  try{await RAPIER.init()}catch(e){console.log(e);return note('物理演算を開始できませんでした。','ブラウザを最新版にするか、再読み込みしてください。')}
  let db=null,saved=null,kept={}
  try{

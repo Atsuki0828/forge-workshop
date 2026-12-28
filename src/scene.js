@@ -133,6 +133,26 @@ function sceneView(canvas,options={}){
  }
  textures.load('water',img=>{waterU.map.value=textures.texture(img);waterU.on.value=1})
  scene.add(water)
+ // Depth-only pass just before transparent water, after the opaque hull.
+ const dryMesh=new T.Mesh(new T.BufferGeometry(),new T.MeshBasicMaterial({transparent:true,depthWrite:true,colorWrite:false,side:T.DoubleSide}))
+ dryMesh.frustumCulled=false;dryMesh.renderOrder=-1;scene.add(dryMesh)
+ function maskWater(){
+  let vertices=[]
+  drySections(sim,points=>{
+   for(let j=2;j<points.length;j++)for(let p of [points[0],points[j-1],points[j]])vertices.push(p[0]-base_[0],.002,p[2]-base_[2])
+  })
+  dryMesh.visible=vertices.length>0
+  if(!dryMesh.visible)return
+  let attr=dryMesh.geometry.attributes.position
+  if(!attr||attr.array.length<vertices.length){
+   dryMesh.geometry.dispose()
+   dryMesh.geometry=new T.BufferGeometry()
+   attr=new T.BufferAttribute(new Float32Array(vertices.length*2),3)
+   dryMesh.geometry.setAttribute('position',attr)
+  }
+  attr.array.set(vertices);attr.needsUpdate=true
+  dryMesh.geometry.setDrawRange(0,vertices.length/3)
+ }
 
  // ---- matter: one material with a stack of surface pictures
  const LAYERS=16
@@ -347,69 +367,8 @@ function sceneView(canvas,options={}){
  // A blow is one turn about a fixed axle, set so the head meets the crosshair at the moment of impact.
  const turnAbout=(v,n,a)=>qRot(qAxis(n,a),v),blend=(a,b,k)=>add(mul(a,1-k),mul(b,k))
  const slerp=(a,b,k)=>{let d=a[0]*b[0]+a[1]*b[1]+a[2]*b[2]+a[3]*b[3],s=d<0?-1:1;return qNorm(a.map((v,i)=>v*(1-k)+b[i]*s*k))}
- let sway=[0,0],lastLook=null,raise=1,heldSize=0,heldKey=null
- function heldPose(cam,dt){
-  let b=sim.hand.b,s=sim.hand.stats,sw=sim.swing(),slim=W<H
-  if(heldKey!==s){heldKey=s;raise=heldFor===b?.55:0;heldSize=0;for(let q of b.pieces)for(let f of q.f)for(let v of f.p)heldSize=max(heldSize,norm(sub(v,sim.hand.grip)))}
-  raise=min(1,raise+dt*4.5)
-  let bulky=b.mass>48||s.handle<0&&heldSize>.42||s.handle>=0&&s.lever<=.12&&heldSize>.6,wand=s.lever>.12&&!bulky
-  // How far through the blow: -1 drawn back, 0 impact, above 0 follow-through.
-  let t=sw?sw.t/sw.time:1,phase=0,active=0
-  if(sw){
-   active=t<.3?ease(0,.3,t):t<.62?1:1-ease(.62,1,t)
-   phase=t<.36?-ease(0,.34,t):t<.5?-1+((t-.36)/.14)**1.7:sw.struck?(t<.56?-.05*sin((t-.5)/.06*PI):-.1*ease(.56,.75,t)):ease(.5,.64,t)*.42
-  }
-  let at,U,F
-  // Places are given as spots on the screen [across, up, distance], so a swing stays in view on any shape of screen.
-  let th=Math.tan(cam.fov*PI/360),spot_=(x,y,d)=>[x*th*W/H*d,y*th*d,-d]
-  if(wand){
-   let q=b.pieces[s.piece],ax=longAxis(q.f),style=s.thrust?'thrust':s.piece!==s.handle&&ax.long&&abs(dot(ax.axis,s.u))>.8?'slash':'chop'
-   // Each pose: where the hand is, and where the head is seen.
-   let [rest,wind,hit,thru]={
-    chop:[[.55,-.72,.72,.42,-.02],[.64,-.38,.66,.52,.4],[.36,-.55,.74,0,0],[0,-.75,.7,-.42,-.55]],
-    slash:[[.55,-.72,.72,.45,0],[.74,-.34,.66,.68,.3],[.3,-.55,.72,0,0],[-.15,-.65,.7,-.72,-.4]],
-    thrust:[[.6,-.34,.8,.2,.02],[.74,-.36,.58,.34,-.02],[.4,-.26,.9,0,0],[.38,-.28,.95,-.04,-.01]]
-   }[style]
-   let mix=(a,b_,k)=>a.map((v,i)=>v+(b_[i]-v)*k),pose=rest
-   if(sw){
-    let part=(a,b_)=>clip((t-a)/(b_-a),0,1)
-    if(t<.36)pose=mix(rest,wind,ease(0,.3,t))
-    else if(t<.5)pose=mix(wind,hit,part(.36,.5)**1.7)
-    // A blow that lands stops dead for a moment and springs back; a miss carries through.
-    else if(sw.struck)pose=t<.6?hit:t<.76?mix(hit,mix(hit,wind,.24),ease(.6,.72,t)):mix(mix(hit,wind,.24),rest,ease(.76,1,t))
-    else pose=t<.66?mix(hit,thru,1-(1-part(.5,.66))**2):mix(thru,rest,ease(.66,1,t))
-   }
-   let reach=max(.16,style==='thrust'?s.reach:dot(sub(q.c,sim.hand.grip),s.u))
-   // The head sits on the sight line through its screen spot, one tool length from the hand.
-   let place=([gx,gy,gd,hx,hy])=>{
-    let G=spot_(gx,gy,gd),r=unit(spot_(hx,hy,1)),along=dot(G,r),off=sub(G,mul(r,along)),far=norm(off)
-    // A tool too short to reach: the arm stretches out instead.
-    if(far>reach*.98){G=add(mul(r,along),mul(off,reach*.98/far));far=reach*.98}
-    let head=mul(r,along+Math.sqrt(reach*reach-far*far)),U=unit(sub(head,G))
-    return {G,head,U}
-   }
-   let now=place(pose),way=unit(sub(place(hit).head,place(wind).head))
-   at=now.G;U=now.U
-   // The striking face leads along the path of the swing.
-   F=blend([-.3,-.35,-1],way,active);F=unit(sub(F,mul(U,dot(F,U))))
-  }else if(!bulky){
-   // A stone in the fist: drawn back past the ear and driven straight ahead.
-   let rest=spot_(.58,-.52,.76),back=spot_(.7,.05,.66),hit=spot_(.04,-.12,1.02),k=active
-   at=blend(rest,phase<0?blend(hit,back,-phase):add(hit,[-.05*phase,-.12*phase,0]),k);U=unit([-.1,1,-.15-.5*phase*k]);F=unit(sub([-.1,-.1,-1],mul(U,dot([-.1,-.1,-1],U))))
-  }else{
-   // Too big for one hand: carried in front, heaved up and brought down.
-   let d=1.25+min(1.3,heldSize*.55),k=active;at=blend([0,-.62-min(.4,heldSize*.18),-d],phase<0?[0,-.35*(1+phase)+.3*-phase,-d+.25*-phase]:[0,-.35-.3*phase,-d-.35],k)
-   U=unit([1,.1,-.08]);let a=-.9*(phase<0?phase:phase*.6)*k;F=unit([0,-sin(a+.3),-cos(a+.3)]);F=unit(sub(F,mul(U,dot(F,U))))
-  }
-  // The arm lags a little behind the eyes, bobs with the steps, and comes up from below when something new is taken.
-  let step=min(1,sim.me.speed/5)*(sim.me.ground?1:.2)*(1-active)*(set.shake?1:.35),w=time*8.6
-  at=add(at,[sway[0]+cos(w*.5)*.014*step,sway[1]-abs(sin(w*.5))*.02*step-(1-ease(0,1,raise))*.5+sin(time*1.6)*.004,0])
-  let u=s.u,f=unit(sub(s.dir,mul(u,dot(s.dir,u)))),A=qBasis(U,F,cross(U,F)),B=qBasis(u,f,cross(u,f)),cq=[cam.q.x,cam.q.y,cam.q.z,cam.q.w]
-  let Qw=qMul(cq,qMul(A,qInv(B))),grip=add(cam.eye,qRot(cq,at)),elbow=slim?[.42,-1,.1]:[.72,-.95,.05],z=unit(sub(elbow,at)),x=wand?unit(sub(U,mul(z,dot(U,z)))):unit(sub(X,mul(z,dot(X,z))))
-  // Fingers close around the handle; round a stone the palm sits behind it.
-  let palm=wand?at:add(at,mul(z,min(.12,heldSize*.7)))
-  return {q:Qw,p:sub(grip,qRot(Qw,sim.hand.grip)),bulky,arm:{p:add(cam.eye,qRot(cq,palm)),q:qMul(cq,qBasis(x,cross(z,x),z))}}
- }
+ let sway=[0,0],lastLook=null
+ const heldPose=handAnimator()
  // What hangs in the air of each climate.
  let moteAt=0
  function motes(dt){
@@ -534,14 +493,14 @@ function sceneView(canvas,options={}){
     if(b.mob==='slime'){let v=k.rb.linvel().y,s=1+clip(v*.05,-.22,.25);m.scale.set(1/sqrt(s),s,1/sqrt(s))}})
   }
   for(let [id,e] of loose)if(!live.has(id)){toss(e);loose.delete(id)}
-  effects(dt);seated(dt);motes(dt)
+  maskWater();effects(dt);seated(dt);motes(dt)
   let b=sim.hand.b
   if(heldFor!==b||b&&heldRev!==(b.rev||0)){heldRev=b?.rev||0;if(heldMesh){scene.remove(heldMesh);heldMesh.geometry.dispose()}heldMesh=b?meshOf(b):null;if(heldMesh)heldMesh.frustumCulled=false;heldFor=b}
   glove.visible=false;followLook(dt)
   if(b&&heldMesh){
    heldMesh.visible=info.play!==false
    if(info.ghost){heldMesh.material=ghostMat;heldMesh.castShadow=false;setPose(heldMesh,info.ghost.p,info.ghost.q)}
-   else{let h=heldPose(cam,dt);heldMesh.material=h.bulky?solidMat:handMat;heldMesh.castShadow=!h.bulky;setPose(heldMesh,h.p,h.q);glove.visible=info.play!==false&&!h.bulky;setPose(glove,h.arm.p,h.arm.q)}
+   else{let h=heldPose(cam,dt,sim,W,H,set,time,sway,heldFor);heldMesh.material=h.bulky?solidMat:handMat;heldMesh.castShadow=!h.bulky;setPose(heldMesh,h.p,h.q);glove.visible=info.play!==false&&!h.bulky;setPose(glove,h.arm.p,h.arm.q)}
   }
   spot.visible=!!info.ghost?.h
   if(spot.visible){let n=info.ghost.n;spot.position.set(info.ghost.point[0]-base_[0],info.ghost.point[1],info.ghost.point[2]-base_[2]);spot.quaternion.set(...(()=>{let x=perp(n);return qBasis(x,cross(n,x),n)})())}
@@ -551,4 +510,73 @@ function sceneView(canvas,options={}){
   return todo
  }
  return {draw,resize,settings,event,attach,info:()=>({ratio,tiles:tiles.size,...renderer.info.render})}
+}
+
+// Identical tool motion in the WebGL and software views.
+function handAnimator(){
+ const ease=(a,b,x)=>{let t=clip((x-a)/(b-a),0,1);return t*t*(3-2*t)}
+ const blend=(a,b,k)=>add(mul(a,1-k),mul(b,k))
+ let raise=1,heldSize=0,heldKey=null
+ return function heldPose(cam,dt,sim,W,H,set,time,sway,heldFor){
+  let b=sim.hand.b,s=sim.hand.stats,sw=sim.swing(),slim=W<H
+  if(heldKey!==s){heldKey=s;raise=heldFor===b?.55:0;heldSize=0;for(let q of b.pieces)for(let f of q.f)for(let v of f.p)heldSize=max(heldSize,norm(sub(v,sim.hand.grip)))}
+  raise=min(1,raise+dt*4.5)
+  let bulky=b.mass>48||s.handle<0&&heldSize>.42||s.handle>=0&&s.lever<=.12&&heldSize>.6,wand=s.lever>.12&&!bulky
+  // How far through the blow: -1 drawn back, 0 impact, above 0 follow-through.
+  let t=sw?sw.t/sw.time:1,phase=0,active=0
+  if(sw){
+   active=t<.3?ease(0,.3,t):t<.62?1:1-ease(.62,1,t)
+   phase=t<.36?-ease(0,.34,t):t<.5?-1+((t-.36)/.14)**1.7:sw.struck?(t<.56?-.05*sin((t-.5)/.06*PI):-.1*ease(.56,.75,t)):ease(.5,.64,t)*.42
+  }
+  let at,U,F
+  // Places are given as spots on the screen [across, up, distance], so a swing stays in view on any shape of screen.
+  let th=Math.tan(cam.fov*PI/360),spot_=(x,y,d)=>[x*th*W/H*d,y*th*d,-d]
+  if(wand){
+   let q=b.pieces[s.piece],ax=longAxis(q.f),style=s.thrust?'thrust':s.piece!==s.handle&&ax.long&&abs(dot(ax.axis,s.u))>.8?'slash':'chop'
+   // Each pose: where the hand is, and where the head is seen.
+   let [rest,wind,hit,thru]={
+    chop:[[.55,-.72,.72,.42,-.02],[.64,-.38,.66,.52,.4],[.36,-.55,.74,0,0],[0,-.75,.7,-.42,-.55]],
+    slash:[[.55,-.72,.72,.45,0],[.74,-.34,.66,.68,.3],[.3,-.55,.72,0,0],[-.15,-.65,.7,-.72,-.4]],
+    thrust:[[.6,-.34,.8,.2,.02],[.74,-.36,.58,.34,-.02],[.4,-.26,.9,0,0],[.38,-.28,.95,-.04,-.01]]
+   }[style]
+   let mix=(a,b_,k)=>a.map((v,i)=>v+(b_[i]-v)*k),pose=rest
+   if(sw){
+    let part=(a,b_)=>clip((t-a)/(b_-a),0,1)
+    if(t<.36)pose=mix(rest,wind,ease(0,.3,t))
+    else if(t<.5)pose=mix(wind,hit,part(.36,.5)**1.7)
+    // A blow that lands stops dead for a moment and springs back; a miss carries through.
+    else if(sw.struck)pose=t<.6?hit:t<.76?mix(hit,mix(hit,wind,.24),ease(.6,.72,t)):mix(mix(hit,wind,.24),rest,ease(.76,1,t))
+    else pose=t<.66?mix(hit,thru,1-(1-part(.5,.66))**2):mix(thru,rest,ease(.66,1,t))
+   }
+   let reach=max(.16,style==='thrust'?s.reach:dot(sub(q.c,sim.hand.grip),s.u))
+   // The head sits on the sight line through its screen spot, one tool length from the hand.
+   let place=([gx,gy,gd,hx,hy])=>{
+    let G=spot_(gx,gy,gd),r=unit(spot_(hx,hy,1)),along=dot(G,r),off=sub(G,mul(r,along)),far=norm(off)
+    // A tool too short to reach: the arm stretches out instead.
+    if(far>reach*.98){G=add(mul(r,along),mul(off,reach*.98/far));far=reach*.98}
+    let head=mul(r,along+Math.sqrt(reach*reach-far*far)),U=unit(sub(head,G))
+    return {G,head,U}
+   }
+   let now=place(pose),way=unit(sub(place(hit).head,place(wind).head))
+   at=now.G;U=now.U
+   // The striking face leads along the path of the swing.
+   F=blend([-.3,-.35,-1],way,active);F=unit(sub(F,mul(U,dot(F,U))))
+  }else if(!bulky){
+   // A stone in the fist: drawn back past the ear and driven straight ahead.
+   let rest=spot_(.58,-.52,.76),back=spot_(.7,.05,.66),hit=spot_(.04,-.12,1.02),k=active
+   at=blend(rest,phase<0?blend(hit,back,-phase):add(hit,[-.05*phase,-.12*phase,0]),k);U=unit([-.1,1,-.15-.5*phase*k]);F=unit(sub([-.1,-.1,-1],mul(U,dot([-.1,-.1,-1],U))))
+  }else{
+   // Too big for one hand: carried in front, heaved up and brought down.
+   let d=1.25+min(1.3,heldSize*.55),k=active;at=blend([0,-.62-min(.4,heldSize*.18),-d],phase<0?[0,-.35*(1+phase)+.3*-phase,-d+.25*-phase]:[0,-.35-.3*phase,-d-.35],k)
+   U=unit([1,.1,-.08]);let a=-.9*(phase<0?phase:phase*.6)*k;F=unit([0,-sin(a+.3),-cos(a+.3)]);F=unit(sub(F,mul(U,dot(F,U))))
+  }
+  // The arm lags a little behind the eyes, bobs with the steps, and comes up from below when something new is taken.
+  let step=min(1,sim.me.speed/5)*(sim.me.ground?1:.2)*(1-active)*(set.shake?1:.35),w=time*8.6
+  at=add(at,[sway[0]+cos(w*.5)*.014*step,sway[1]-abs(sin(w*.5))*.02*step-(1-ease(0,1,raise))*.5+sin(time*1.6)*.004,0])
+  let u=s.u,f=unit(sub(s.dir,mul(u,dot(s.dir,u)))),A=qBasis(U,F,cross(U,F)),B=qBasis(u,f,cross(u,f)),cq=[cam.q.x,cam.q.y,cam.q.z,cam.q.w]
+  let Qw=qMul(cq,qMul(A,qInv(B))),grip=add(cam.eye,qRot(cq,at)),elbow=slim?[.42,-1,.1]:[.72,-.95,.05],z=unit(sub(elbow,at)),x=wand?unit(sub(U,mul(z,dot(U,z)))):unit(sub(X,mul(z,dot(X,z))))
+  // Fingers close around the handle; round a stone the palm sits behind it.
+  let palm=wand?at:add(at,mul(z,min(.12,heldSize*.7)))
+  return {q:Qw,p:sub(grip,qRot(Qw,sim.hand.grip)),bulky,arm:{p:add(cam.eye,qRot(cq,palm)),q:qMul(cq,qBasis(x,cross(z,x),z))}}
+ }
 }
