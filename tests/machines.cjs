@@ -222,6 +222,49 @@ const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
   let up=cases['石斧'],flip=A.unpackBody(A.packBody(up));for(let q of flip.pieces)movePiece(q,qAxis(X,2.4),O);let g=A.takeHold(flip,O);assert.equal(g.handle,0);assert.ok(A.toolStats(flip,g.grip,g.u,g.handle).piece===1)
   console.log('  grips and tool names OK')
  }
+ if(pick('cover')){
+  for(let plate of [null,1.43,-1.4]){
+   let s=make({},true);s.run(.3)
+   let p=add(s.me.p,[0,.95,0]),start=add(p,[0,0,-3.4])
+   if(plate)s.place(makeBody([{...solid(4,block(2,2,.012)),r:1}],[],add(p,[0,0,-plate]),qId))
+   s.run(.05)
+   s.life.bolts().push({p:start,v:[0,0,13],from:start,t:2})
+   s.run(.38)
+   assert.equal(s.life.bolts().length,0)
+   assert.equal(s.saw('hurt').length,plate>0?0:1,'plate '+plate)
+   if(plate>0)assert.ok(s.saw('thud').some(([,o])=>o.m===4))
+   else assert.deepEqual(s.saw('hurt')[0][1].from,start)
+   s.physics.free()
+  }
+  console.log('  cover: a 12 mm plate in front blocks a beam, a plate behind does not')
+ }
+ if(pick('liberate')){
+  for(let kind of ['drone','robot']){
+   let s=make({},true),m=s.land.landmarks(0,0).find(m=>m.guard===kind),total=kind==='drone'?3:2
+   s.run(.2)
+   function aimAt(b,i){
+    let v=sub(s.spotOf(b,i),s.eye()),d=mul(v,1/norm(v))
+    assert.equal(s.target(d)?.i,i,'aim at component '+i);s.detach(d)
+   }
+   for(let left=total;left>0;left--){
+    let b=kind==='drone'?s.life.spawnDrone(0,2,m):s.life.spawnRobot(0,2,m)
+    let p=add(s.eye(),[0,0,-2]);b.rb.setTranslation({x:p[0],y:p[1],z:p[2]},true);s.run(.02)
+    aimAt(b,kind==='drone'?2:1);assert.equal(s.life.remaining(m),left);assert.equal(s.saw('kill').length,total-left)
+    let live=s.life.mobs().find(x=>x.mob===kind);assert.ok(live)
+    s.run(.02);aimAt(live,live.pieces.findIndex(q=>q.m===b.pieces[0].m))
+    assert.equal(s.life.remaining(m),left-1);assert.equal(s.saw('kill').at(-1)[1].left,left-1)
+    for(let debris of [...s.bodies.values()])s.lift(debris)
+   }
+   let saved=JSON.parse(JSON.stringify(s.pack(true)));s.physics.free()
+   saved.meta.peace=false;s=A.sandbox(RAPIER,{bare:true,saved})
+   assert.equal(s.life.remaining(m),0)
+   s.warp([m.x,s.land.height(m.x,m.z)+.3,m.z])
+   for(let i=0;i<1800;i++)s.step(1/60,{})
+   assert.equal(s.life.mobs().filter(b=>b.post?.x===m.x&&b.post.z===m.z).length,0)
+   s.physics.free()
+   console.log('  '+kind+': partial damage, defeat, liberation and reload without respawn OK')
+  }
+ }
  if(pick('guard')){
   let A2=k=>{let s=make({peace:false},true),m=s.land.landmarks(0,0).find(m=>m.guard===k);return [s,m]},of=(s,k)=>s.life.mobs().filter(b=>b.mob===k)
   for(let kind of ['drone','robot']){

@@ -201,9 +201,9 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  }
 
  // ---- looking at things
- function cast(from,dir,far=REACH,skip=null){
+ function cast(from,dir,far=REACH,skip=null,beam=false){
   let ray=new R.Ray(inScene(from),{x:dir[0],y:dir[1],z:dir[2]})
-  let hit=world.castRayAndGetNormal(ray,far,true,undefined,groups(PLAYER|SOLID,skip?SOLID:SOLID|LEAVES),undefined,body,skip?c=>{let o=owner.get(c.handle);return !o||o[0]!==skip&&o[0].fixed}:undefined)
+  let hit=world.castRayAndGetNormal(ray,far,true,undefined,groups(PLAYER|SOLID,skip||beam?SOLID:SOLID|LEAVES),undefined,body,beam?c=>owner.get(c.handle)?.[0]!==skip||!skip:skip?c=>{let o=owner.get(c.handle);return !o||o[0]!==skip&&o[0].fixed}:undefined)
   if(!hit)return null
   let t=hit.timeOfImpact??hit.toi,own=owner.get(hit.collider.handle)
   return {t,p:add(from,mul(dir,t)),n:[hit.normal.x,hit.normal.y,hit.normal.z],b:own?.[0]||null,i:own?own[1]:-1}
@@ -259,6 +259,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   if(hand.b||me.ride)return
   let h=target(dir)
   if(!h?.b)return say('近づいて、物に照準を合わせてください')
+  if(h.b.mob==='drone'||h.b.mob==='robot')return say('先に警備機の部品を外してください')
   if(h.b.fixed)return say(h.b.pieces.length>1&&h.b.pieces.some(q=>q.m===LEAF)?'根が張っています。先に切ってください':'地面に固定されています。「切り離す」で外せます')
   if(h.b.mass>LIFT)return say('重すぎます（'+round(h.b.mass)+' kg）。割って小さくしましょう')
   let b=recenter(lift(h.b)),grip=toLocal(b,h.p);b.mob=null
@@ -381,6 +382,9 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   if(h.b.pieces.length<2&&!h.b.pieces[0].r)return say('この物は1つの部品です')
   if(h.b.wild&&h.b.fixed)return say('生えている木は、打って切ってください')
   let b=lift(h.b),before=[snapshot(b)]
+  if(b.mob==='drone'||b.mob==='robot'){
+   knock(b,h.i);history=[];on('detach',{p:h.p});return
+  }
   let parts=detachPiece(b,h.i).map(x=>place(x))
   remember({before,after:parts.map(x=>x.id)});on('detach',{p:h.p})
  }
@@ -403,6 +407,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
    if(before&&(before==='drone'?has(CORE)&&has(GUN):has(ROBOT)&&x.pieces.length>1)){x.mob=before;x.post=b.post;x.ai=b.ai}
    return place(x,add(b.speed||O,x.mob?O:push))
   })
+  if((before==='drone'||before==='robot')&&!list.some(x=>x.mob===before))life.defeated(b)
   return list
  }
  function land_(){
@@ -433,7 +438,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   if(isDev(q.m)){
    on('hit',{p:h.p,n:h.n,m:4});q.d=(q.d||0)+blow(tool,4)*1.6
    if(q.d<60||h.b.pieces.length<2){if(!h.b.fixed)shove(h.b,dir);return}
-   let b=lift(h.b);b.pieces[h.i].d=0;knock(b,h.i,mul(dir,2.5));history=[];on('split',{p:h.p,m:4});if(b.mob)on('kill',{p:h.p,mob:b.mob})
+   let b=lift(h.b);b.pieces[h.i].d=0;knock(b,h.i,mul(dir,2.5));history=[];on('split',{p:h.p,m:4})
    return
   }
   let job=plan(h)
@@ -488,7 +493,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
    if(k.rb.isSleeping()){k.v=O;continue}
    let l=k.rb.linvel(),v=[l.x,l.y,l.z],jolt=norm(sub(v,k.v)),was=k.v;k.v=v
    if(b.fresh>time||b.links.length<1||k.fixed)continue
-   if(b.mob==='drone'&&jolt>2.5){let c=lift(b),i=c.pieces.findIndex(q=>q.m===GUN);knock(c,i);on('kill',{p:c.p,mob:'drone'});continue}
+   if(b.mob==='drone'&&jolt>2.5){let c=lift(b),i=c.pieces.findIndex(q=>q.m===GUN);knock(c,i);continue}
    if(b.mob||jolt<(me.ride?.b===b?11:8.5))continue
    let w=b.links.reduce((a,x,i)=>{let s=min(b.pieces[x.a].mass,b.pieces[x.b].mass);return s>a[1]?[i,s]:a},[-1,-1])[0]
    if(b.pieces[b.links[w].b].m===LEAF||b.pieces[b.links[w].a].m===LEAF)continue
@@ -583,7 +588,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
  }
 
  // ---- time
- const life=nature({R,world,land,me,hand,bodies,chunks,rules,on,say,place,remove,lift,wake,renew,read,spotOf,poseOf,release,eye,forward,knock,detachAll:detachPiece,air,gravity,ck,forget:()=>{history=[]},now:()=>time,clock:()=>clock,record,origin:()=>o})
+ const life=nature({R,world,land,me,hand,done,cover:(p,n,d,source)=>cast(p,n,d,source,true),bodies,chunks,rules,on,say,place,remove,lift,wake,renew,read,spotOf,poseOf,release,eye,forward,knock,detachAll:detachPiece,air,gravity,ck,forget:()=>{history=[]},now:()=>time,clock:()=>clock,record,origin:()=>o})
  const gear=machines({R,world,land,me,bodies,rules,on,say,read,poseOf,spotOf,air,gravity,now:()=>time,daylight:()=>daylight(),origin:()=>o,warmth:()=>land.warmth(me.p[0],me.p[2])})
  const {explode,sparks,hurt}=life
  const daylight=()=>clip(sin((clock/900)*PI*2)*1.6+.55,0,1)

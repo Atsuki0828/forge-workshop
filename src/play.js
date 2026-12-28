@@ -7,7 +7,7 @@ function play(canvas,host,R){
  const gold='#ffc56c',navy='#0d2436',paper='#f6f3e6',mint='#7be6d3',muted='#a9bccb',red='#ff7a66',{floor}=Math
  let W=800,H=600,fitK=1,inT=0,inR=0,inB=0,inL=0,page=host.title?'title':'',back='',hit=[],touches=new Map(),keys={},messages=[],time=0,saveAt=4,saveFail=false,leaf=0,shake=0,bob=0,stepAt=0,wait=1
  let set={...playDefault,...(host.settings||{})},sim,resumed=!!host.saved?.meta
- let pending=new Map(),generation=0
+ let pending=new Map(),generation=0,needsScene=true
  function begin(saved){
   let prev=sim
   sim=sandbox(R,{seed:host.seed||1,saved,event})
@@ -15,7 +15,7 @@ function play(canvas,host,R){
   return sim
  }
  begin(host.saved)
- function applySettings(change){Object.assign(set,change);host.keep?.(set);view.settings(set);audio?.settings(set);if(!set.shake)shake=0}
+ function applySettings(change){needsScene=true;Object.assign(set,change);host.keep?.(set);view.settings(set);audio?.settings(set);if(!set.shake)shake=0}
  applySettings({})
  // A chunk stays in the next write until IndexedDB commits its revision.
  // An old transaction must not clear a newer edit or a new world.
@@ -74,12 +74,18 @@ function play(canvas,host,R){
   if(kind==='grab'){if(o.b.pieces.some(q=>q.m===1))doneStep('stone');if(o.axe)doneStep('grip')}
   if(kind==='split'){if(o.m===1||o.m===2||o.m===3)doneStep('chip');if(o.tree)doneStep('tree');if(o.m===0&&!o.tree&&sim.mode.cut)doneStep('plank')}
   if(kind==='join'){if(o.ground)doneStep('fix');else if(!o.b.fixed&&o.b.pieces.some(q=>q.m===0)&&o.b.pieces.some(q=>q.m===1))doneStep('axe')}
-  if(kind==='hurt'&&set.shake)shake=min(1,shake+.5)
+  if(kind==='hurt'){
+   sim.me.hitFrom=o.from?.slice()
+   if(set.shake)shake=min(1,shake+.5)
+  }
   if(kind==='explode'&&set.shake)shake=min(1.6,shake+1.4*clip(1-away/40,0,1))
   if(kind==='ignite')doneStep('fire')
   if(kind==='smelt'&&o.m===4)doneStep('iron')
   if(kind==='forge')doneStep('forge')
-  if(kind==='kill'&&o.mob!=='slime')say(o.mob==='drone'?'ドローンを倒した！ 落ちた部品を拾おう':'ロボットが壊れた！ 落ちた部品を拾おう')
+  if(kind==='kill'&&o.mob!=='slime'){
+   if(o.left===0)say(o.site.name+'を解放！ 部品を回収しよう')
+   else say((o.mob==='drone'?'ドローン':'ロボット')+'を撃破！ '+(o.left?'警備はあと'+o.left+'機':'部品を拾おう'))
+  }
   if(kind==='eat')doneStep('eat')
   if(kind==='grab'&&o.b.pieces.some(q=>isDev(q.m)))doneStep('part')
   if(kind==='join'&&o.b.joints?.length)doneStep('hinge')
@@ -96,7 +102,7 @@ function play(canvas,host,R){
   W=w/fitK;H=h/fitK;inT=t/fitK;inR=r/fitK;inB=b/fitK;inL=l/fitK
   let scale=min(2,host.dpr||1,2200/max(w,h))
   canvas.width=round(w*scale);canvas.height=round(h*scale);c.setTransform(scale*fitK,0,0,scale*fitK,0,0)
-  view.resize(w,h,host.dpr||1)
+  needsScene=true;view.resize(w,h,host.dpr||1)
   if(turned)reset()
  }
  function reset(){focus=null;hit=[];keys={};touches.clear();pinch=null;jumpBuffer=0;looking=false}
@@ -167,15 +173,21 @@ function play(canvas,host,R){
 
  // ---- playing
  // Arrow to the nearest place worth visiting.
+ function guardText(m){
+  if(!m.guard||sim.rules.peace)return ''
+  let n=sim.life.remaining(m)
+  return n?'　警備 '+n:'　解放済'
+ }
  function way(Rt,T){
-  let me=sim.me,m=null,far=9e9
-  for(let p of sim.land.landmarks(me.p[0],me.p[2])){let d=hypot(p.x-me.p[0],p.z-me.p[2]);if(d>18&&d<far&&(p.kind!=='space'||me.p[1]>300)&&!(sim.done.seen||[]).includes(p.cx+','+p.cz)){far=d;m=p}else if(d<=18&&abs(p.h-me.p[1])<12&&!(sim.done.seen||(sim.done.seen=[])).includes(p.cx+','+p.cz))sim.done.seen.push(p.cx+','+p.cz)}
+  let me=sim.me,m=null,far=9e9,close=null
+  for(let p of sim.land.landmarks(me.p[0],me.p[2])){let d=hypot(p.x-me.p[0],p.z-me.p[2]);if(p.guard&&!sim.rules.peace&&d<=28&&abs(p.h-me.p[1])<16)close=p;if(d>18&&d<far&&(p.kind!=='space'||me.p[1]>300)&&!(sim.done.seen||[]).includes(p.cx+','+p.cz)){far=d;m=p}else if(d<=18&&abs(p.h-me.p[1])<12&&!(sim.done.seen||(sim.done.seen=[])).includes(p.cx+','+p.cz))sim.done.seen.push(p.cx+','+p.cz)}
+  if(close){m=close;far=hypot(m.x-me.p[0],m.z-me.p[2])}
   if(sim.done.pin){
    m=sim.done.pin;far=hypot(m.x-me.p[0],m.z-me.p[2])
   }
   if(!m)return 0
-  let t=m.name+' '+(far<1000?round(far)+'m':(far/1000).toFixed(1)+'km')+(m.h-me.p[1]>25?' 上空':''),w=measureText(t,11.5)+38,a=Math.atan2(m.x-me.p[0],-(m.z-me.p[2]))-me.yaw,x=inL+10,y=T+62
-  rect(x,y,w,24,'#0d2436b8',12);c.save();c.translate(x+15,y+12);c.rotate(a);c.fillStyle=sim.done.pin?gold:'#8fd8ff';c.beginPath();c.moveTo(0,-7);c.lineTo(5,5);c.lineTo(0,2.5);c.lineTo(-5,5);c.fill();c.restore();label(t,x+27,y+12,11.5,'#cfeaff');return 30
+  let t=m.name+' '+(far<1000?round(far)+'m':(far/1000).toFixed(1)+'km')+(m.h-me.p[1]>25?' 上空':'')+guardText(m),w=min(Rt-inL-80,measureText(t,11.5)+38),a=Math.atan2(m.x-me.p[0],-(m.z-me.p[2]))-me.yaw,x=inL+10,y=T+62
+  rect(x,y,w,24,'#0d2436b8',12);c.save();c.translate(x+15,y+12);c.rotate(a);c.fillStyle=sim.done.pin?gold:'#8fd8ff';c.beginPath();c.moveTo(0,-7);c.lineTo(5,5);c.lineTo(0,2.5);c.lineTo(-5,5);c.fill();c.restore();label(t,x+27,y+12,11.5,guardText(m)?(sim.life.remaining(m)?'#ffac91':mint):'#cfeaff','left',w-31);return 30
  }
  // A small flat-shaded picture of a thing, for the pouch and the blueprints.
  const thumbs=new WeakMap(),devTint={18:0x8b9ab3,19:0xe0553f,20:0x4a90d0,21:0x3fa86c,22:0x2f58b8,23:0xeee6d2,24:0x7a66c8,25:0xffd978,26:0xf5923b,27:0xe8dcc4,28:0xb83450,29:0x4a5868,30:0x97a4b0}
@@ -205,6 +217,15 @@ function play(canvas,host,R){
   let b=seek()
   if(!b)return say('近くに対象がありません')
   let p=b.p.slice()
+  if(hint()?.[0]==='axe'&&b.pieces?.length===1&&b.pieces[0].m===0){
+   let q=b.pieces[0],a=longAxis(q.f).axis,[lo,hi]=spanOf(q.f,a)
+   // Aim just inside the nearer end of the handle.
+   let ends=[lo+.08,hi-.08].map(x=>add(b.p,qRot(b.q,add(q.c,mul(a,x-dot(a,q.c))))))
+   p=ends.sort((a,b)=>norm(sub(a,sim.eye()))-norm(sub(b,sim.eye())))[0]
+  }else if(hint()?.[0]==='grip'&&b.pieces){
+   let i=b.pieces.findIndex(q=>q.m===0)
+   if(i>=0)p=sim.spotOf(b,i)
+  }
   if(b.fixed&&b.pieces.length>3)p[1]=sim.land.height(p[0],p[2])+1.1
   let d=sub(p,sim.eye()),me=sim.me,a=Math.atan2(d[0],-d[2])-me.yaw
   focus={yaw:me.yaw+Math.atan2(sin(a),cos(a)),pitch:clip(Math.atan2(d[1],hypot(d[0],d[2])),-1.45,1.45)}
@@ -293,15 +314,15 @@ function play(canvas,host,R){
   let y=T+64+way(Rt,T),step=set.hint&&(!sim.rules.creative||chosen)&&hint()
   if(magnification>1.005)y=max(y,T+98)
   if(step&&!m.join&&!sim.done.pin&&(time>goalAt||goal&&!goal.rb&&!goal.place)){goalAt=time+.4;goal=seek()}
-  if(step&&!m.join&&!(compact()&&b)){
-   let ww=min(compact()?300:330,Rt-L-(y<T+111?70:20)),lines=wrap(step[1],ww-26,12.5)
+  if(step&&!m.join){
+   let ww=min(compact()?270:330,Rt-L-(y<T+111?70:20)),lines=compact()&&b?[]:wrap(step[1],ww-26,12.5)
    let assist=goal&&!sim.done.pin&&h?.b!==goal
    rect(L+10,y,ww,30+lines.length*17,'#0d2436d8',13)
    if(assist){
     label(host.touch?'ここを押して見る':'L  見る',L+ww-2,y+15,11,mint,'right',90)
     hit.push({t:'目標を見る',x:L+10,y,w:ww,h:30+lines.length*17,fn:focusGoal})
    }
-   label(step[2],L+22,y+15,11,gold,'left',ww-(assist?119:26));lines.forEach((t,i)=>label(t,L+22,y+34+i*17,12.5,paper,'left',ww-26));y+=38+lines.length*17
+   label(compact()&&b?goalName[step[0]]:step[2],L+22,y+15,11,gold,'left',ww-(assist?119:26));lines.forEach((t,i)=>label(t,L+22,y+34+i*17,12.5,paper,'left',ww-26));y+=38+lines.length*17
   }
   if(b&&!m.join){
    let s=sim.hand.stats,ww=min(260,Rt-L-20),off=norm(sub(O,sim.hand.grip))
@@ -353,6 +374,13 @@ function play(canvas,host,R){
    rect(L+10,D-42,ww,30,'#0d2436b8',15);label(t,L+24,D-27,12,paper,'left',ww-28)
   }
   if(me.hp<30&&!sim.rules.creative){let g=c.createRadialGradient(W/2,H/2,min(W,H)*.4,W/2,H/2,max(W,H)*.7);g.addColorStop(0,'#c8202000');g.addColorStop(1,'rgba(200,32,32,'+(.22+.12*sin(time*5)).toFixed(2)+')');c.fillStyle=g;c.fillRect(0,0,W,H)}
+  if(me.hitFrom&&sim.time()-me.hurt<1.3){
+   let d=sub(me.hitFrom,me.p),a=Math.atan2(d[0],-d[2])-me.yaw
+   c.save();c.translate(W/2,H/2);c.rotate(a);c.translate(0,-min(76,H*.17))
+   c.globalAlpha=clip((1.3-sim.time()+me.hurt)*2,0,1)
+   c.beginPath();c.moveTo(-15,6);c.lineTo(0,-6);c.lineTo(15,6)
+   c.lineCap='round';c.lineJoin='round';c.strokeStyle=navy;c.lineWidth=9;c.stroke();c.strokeStyle=red;c.lineWidth=5;c.stroke();c.restore()
+  }
   if(sim.time()-me.hurt<.5){let g=c.createRadialGradient(W/2,H/2,min(W,H)*.35,W/2,H/2,max(W,H)*.7);g.addColorStop(0,'#ff3c2800');g.addColorStop(1,'rgba(255,60,40,'+(.55*(1-(sim.time()-me.hurt)*2)).toFixed(2)+')');c.fillStyle=g;c.fillRect(0,0,W,H)}
   if(me.wet){c.fillStyle='#1d8fa833';c.fillRect(0,0,W,H)}
  }
@@ -489,7 +517,8 @@ function play(canvas,host,R){
    let [u,v]=at(m.x,m.z);if(u<X-6||u>X+side+6||v<Y-6||v>Y+side+6)continue
    pins.push({u,v,m})
    let seen=(sim.done.seen||[]).includes(m.cx+','+m.cz),col={wreck:'#ffc56c',ruin:m.guard?'#ff8a72':'#e8dcc0',factory:'#ff5a4a',sky:'#9fe4ff'}[m.kind]
-   disc(u,v,7,'#0d2436');disc(u,v,5,col);if(seen)ringAt(u,v,8.5,mint,2);let t=m.name+(seen?' ✓':''),ww=measureText(t,10.5)+10,lx=clip(u-ww/2,X+4,X+side-ww-4);if(v+26>Y+side||taken.some(q=>abs(q[0]+q[2]/2-lx-ww/2)<(q[2]+ww)/2+2&&abs(q[1]-v)<18))continue;taken.push([lx,v,ww]);rect(lx,v+9,ww,16,'#0d2436c8',8);label(t,lx+ww/2,v+17.5,10.5,paper,'center')
+   let info=guardText(m),clear=info&&!sim.life.remaining(m)
+   disc(u,v,7,'#0d2436');disc(u,v,5,clear?mint:col);if(seen)ringAt(u,v,8.5,mint,2);let t=m.name+(info||(seen?' ✓':'')),ww=measureText(t,10.5)+10,lx=clip(u-ww/2,X+4,X+side-ww-4);if(v+26>Y+side||taken.some(q=>abs(q[0]+q[2]/2-lx-ww/2)<(q[2]+ww)/2+2&&abs(q[1]-v)<18))continue;taken.push([lx,v,ww]);rect(lx,v+9,ww,16,'#0d2436c8',8);label(t,lx+ww/2,v+17.5,10.5,paper,'center')
   }
   let hm=sim.home(),[u,v]=at(...hm);rect(u-6,v-3,12,9,paper,2);c.fillStyle=red;c.beginPath();c.moveTo(u-9,v-2);c.lineTo(u,v-11);c.lineTo(u+9,v-2);c.fill()
   let target=sim.done.pin
@@ -505,7 +534,7 @@ function play(canvas,host,R){
     let d=hypot(u-px,v-py)
     if(d<r){nearest=m;r=d}
    }
-   sim.done.pin=nearest?{x:nearest.x,z:nearest.z,h:nearest.h,name:nearest.name}:
+   sim.done.pin=nearest?{x:nearest.x,z:nearest.z,h:nearest.h,name:nearest.name,cx:nearest.cx,cz:nearest.cz,guard:nearest.guard}:
     {x:round(ox+((px-X)/side-.5)*2*span),z:round(oz+((py-Y)/side-.5)*2*span),name:'目的地'}
    save()
   }})
@@ -514,7 +543,7 @@ function play(canvas,host,R){
   let bx=wide?X+side+16:x+14,bw=wide?x+w-bx-14:w-28
   let distance=target&&round(hypot(target.x-me.p[0],target.z-me.p[2]))
   let by=wide?y+h-4*42-6:y+h-78
-  label(target?target.name+'  '+distance+' m':'地図を押して目的地を指定',bx+bw/2,wide?y+78:by-18,12,target?gold:muted,'center',bw)
+  label(target?target.name+'  '+distance+' m'+guardText(target):'地図を押して目的地を指定',bx+bw/2,wide?y+78:by-18,12,target?gold:muted,'center',bw)
   let clear=()=>{delete sim.done.pin;save()}
   if(wide){
    if(target)btn('目的地を解除',bx,by-42,bw,34,clear,false,12)
@@ -562,7 +591,9 @@ function play(canvas,host,R){
   let logo=host.picture?.('logo'),top=inT+(H-inT)*(compact()?.24:.24)
   if(logo){let w=min(W*.84,440,(compact()?H*.38:9e9)*logo.width/logo.height),h=w*logo.height/logo.width;c.drawImage(logo,(W-w)/2,top-h/2,w,h)}
   else label('FORGE 風の開拓地',W/2,top,34,gold,'center')
-  label('切る・くっつける・熱する。何でも作れる世界',W/2,top+(compact()?74:min(W*.84,440)*.27+22),14,paper,'center')
+  let subtitle=top+(compact()?74:min(W*.84,440)*.27+22)
+  rect(W/2-156,subtitle-15,312,30,'#0d2436c8',15)
+  label('切る・くっつける・熱する。何でも作れる世界',W/2,subtitle,14,paper,'center')
   let w=min(290,W-60),y=base()-(compact()?112:182)
   btn(resumed?'つづきから':'はじめる',(W-w)/2,y,w,56,()=>open_(''),true,18);btn('設定',(W-w)/2,y+66,w/2-4,40,()=>{back='title';open_('settings')});btn('遊び方',W/2+4,y+66,w/2-4,40,()=>{back='title';open_('help')})
  }
@@ -591,7 +622,7 @@ function play(canvas,host,R){
   let ghost=!page&&m.join?sim.pose():null,plan=!page&&sim.hand.b&&!m.join&&!sim.me.ride&&!sim.swing()?sim.plan(sim.aim()):null
   let eye=sim.eye(),yaw=sim.me.yaw,pitch=sim.me.pitch,lift=set.shake&&!page&&!sim.me.ride?sin(bob)*.028*min(1,sim.me.speed/4):0
   if(page==='title'){yaw=.35+sin(time*.05)*.25;pitch=.03;eye=[0,sim.land.height(0,4)+2.6,4]}
-  view.draw({eye:add(eye,[0,lift,0]),yaw:yaw+sin(time*61)*shake*.012,pitch:pitch+sin(time*53)*shake*.014,fov:fov()},page&&page!=='title'?0:dt,{realDt:dt,ghost,plan,planAt:sim.aim()?.at,play:page!=='title',budget:wait?6:1})
+  if(!page||page==='title'||needsScene)needsScene=!!view.draw({eye:add(eye,[0,lift,0]),yaw:yaw+sin(time*61)*shake*.012,pitch:pitch+sin(time*53)*shake*.014,fov:fov()},page&&page!=='title'?0:dt,{realDt:dt,ghost,plan,planAt:sim.aim()?.at,play:page!=='title',budget:wait?6:1})
   wait=max(0,wait-dt)
   audio?.update({battle:!page&&(battleAt>time||(floor(time*2)!==floor((time-dt)*2)&&sim.life.mobs().some(b=>(b.mob!=='slime'||b.pieces[0].m===RED||b.pieces[0].m===GREEN)&&norm(sub(b.p,sim.me.p))<18)&&(battleAt=time+3)))?1:0,speed:page?0:sim.me.speed,engine:!page&&!!sim.me.ride,air:!page&&!!sim.me.ride&&sim.gear.ctl.fly})
   c.clearRect(0,0,W,H)
@@ -807,7 +838,13 @@ async function launchPlay(canvas){
  window.onkeyup=e=>app.press(keyName(e),false)
  window.onblur=()=>{app.reset();app.save()}
  window.onpagehide=()=>app.save()
- document.addEventListener('visibilitychange',()=>{if(document.hidden){app.save();audio.suspend()}else audio.unlock()})
- function update(t){app.frame(min(.1,max(0,(t-last)/1000)));last=t;requestAnimationFrame(update)}
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){if(!app.page())app.open('pause');else app.save();app.reset();audio.suspend()}else{last=performance.now();audio.unlock()}})
+ function update(t){
+  let page=app.page()
+  if(!page||t-last>=(page==='title'?32:65)){
+   app.frame(min(.1,max(0,(t-last)/1000)));last=t
+  }
+  requestAnimationFrame(update)
+ }
  requestAnimationFrame(update)
 }

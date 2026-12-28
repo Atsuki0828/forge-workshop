@@ -91,7 +91,8 @@ function nature(S){
    hits.sort((a,c)=>a[0]-c[0]);let [d,i]=hits[0],q=b.pieces[i],parts=[b]
    if(d<r*.55&&!(me.ride?.b===b&&d>r*.3)){
     let c=lift(b)
-    if(b.pieces.length>1&&(isDev(q.m)||!q.r))parts=detachPiece(c,i).map(x=>place(x,c.speed))
+    if(c.mob==='robot'||c.mob==='drone')parts=S.knock(c,i)
+    else if(b.pieces.length>1&&(isDev(q.m)||!q.r))parts=detachPiece(c,i).map(x=>place(x,c.speed))
     else{let pl=isDev(q.m)?null:cutPlane(c,i,c.pieces[i].c,[0,0,1],0),l=pl&&splitPiece(c,i,pl);parts=(l||[c]).map(x=>place(x,c.speed))}
    }
    for(let x of parts)if(x.live&&x.rb)for(let k of x.isle)if(!k.fixed){
@@ -118,6 +119,20 @@ function nature(S){
   let b=joinAll([[ROBOT,O],[LAMP,[0,.42,0]],[r(),[.34,.12,0],qAxis(Z,PI/2)],[r(),[-.34,.12,0],qAxis(Z,PI/2)],[GATE,[0,-.05,-.24],qAxis(X,PI/2)]],[x,land.height(x,z)+.9,z])
   b.mob='robot';b.post=post||{x,z};b.ai={t:1};return place(b)
  }
+ // Keep a finite garrison per site, including guards not yet spawned.
+ const keyOf=m=>m.cx+','+m.cz
+ function remaining(site){
+  let total=site.guard==='drone'?3:site.guard==='robot'?2:0
+  return max(0,total-(S.done.guards?.[keyOf(site)]||0))
+ }
+ function defeated(b){
+  let site=b.post,left=null
+  if(site?.guard===b.mob&&Number.isInteger(site.cx)&&remaining(site)>0){
+   let key=keyOf(site),log=S.done.guards??={}
+   log[key]=(log[key]||0)+1;left=remaining(site)
+  }
+  on('kill',{p:b.p,mob:b.mob,left,site})
+ }
  function populate(dt){
   if((spawnClock-=dt)>0)return
   spawnClock=5+Math.random()*5
@@ -126,7 +141,7 @@ function nature(S){
   if(rules.peace||me.p[1]>max(0,land.height(me.p[0],me.p[2]))+60)return
   // Drones and robots only ever appear inside the ancient places they guard.
   for(let site of land.landmarks(me.p[0],me.p[2])){
-   if(!site.guard||hypot(site.x-me.p[0],site.z-me.p[2])>58||list.filter(b=>b.mob===site.guard&&b.post.x===site.x&&b.post.z===site.z).length>=(site.guard==='drone'?3:2))continue
+   if(!site.guard||hypot(site.x-me.p[0],site.z-me.p[2])>58||list.filter(b=>b.mob===site.guard&&b.post.x===site.x&&b.post.z===site.z).length>=remaining(site))continue
    for(let n=0;n<8;n++){
     let a=Math.random()*6.28,x=site.x+cos(a)*RING,z=site.z+sin(a)*RING
     if(!chunks.has(S.ck(x,z))||land.height(x,z)<.4&&site.guard==='robot'||hypot(x-me.p[0],z-me.p[2])<9)continue
@@ -201,7 +216,7 @@ function nature(S){
   let want=[clip((goal[0]-k.p[0])*.9,-fast,fast),clip((h-k.p[1])*2,-3,3),clip((goal[2]-k.p[2])*.9,-fast,fast)],g=S.gravity(k.p[1])
   push(k,[(want[0]-l.x)*b.mass*2.2*dt,((want[1]-l.y)*4+g)*b.mass*dt,(want[2]-l.z)*b.mass*2.2*dt])
   let to=sub(eye_,k.p),yaw=qAxis(Y,Math.atan2(-to[0],-to[2]));if(alert)k.rb.setRotation({x:yaw[0],y:yaw[1],z:yaw[2],w:yaw[3]},true)
-  if(alert&&(ai.t-=dt)<=0){ai.t=2.6+Math.random();let from=add(k.p,add(mul(unit(to),.6),[0,-.1,0]));bolts.push({p:from,v:mul(unit(sub(eye_,from)),13),t:3});on('beam',{p:from})}
+  if(alert&&(ai.t-=dt)<=0){ai.t=2.6+Math.random();let from=add(k.p,add(mul(unit(to),.6),[0,-.1,0]));bolts.push({p:from,source:b,from,v:mul(unit(sub(eye_,from)),13),t:3});on('beam',{p:from})}
  }
  function robot(b,dt){
   let k=b.isle[0],ai=b.ai||(b.ai={t:1}),l=k.rb.linvel(),to=sub(me.p,k.p),d=hypot(to[0],to[2]),job=duty(b,k,dt);if(!job)return
@@ -224,12 +239,20 @@ function nature(S){
    else if(b.mob==='robot')robot(read(b),dt)
   }
   for(let s of bolts){
-   s.p=add(s.p,mul(s.v,dt));s.t-=dt
-   if(near(s.p,add(me.p,[0,.95,0]))<.7&&!me.ride){s.t=0;hurt(9,s.p)}
-   if(s.p[1]<land.height(s.p[0],s.p[2])){s.t=0;on('thud',{p:s.p,m:-1})}
+   // Sweep the full step. A thin plate can intercept a shot even if
+   // neither endpoint is inside it. Compare the first contacts in metres.
+   let n=unit(s.v),reach=norm(s.v)*dt,hit=S.cover(s.p,n,reach,s.source)
+   let rel=sub(add(me.p,[0,.95,0]),s.p),a=dot(rel,n),disc=.49-dot(rel,rel)+a*a
+   let first=disc>=0&&a+sqrt(disc)>=0?max(0,a-sqrt(disc)):Infinity
+   s.t-=dt
+   if(!me.ride&&first<=reach&&first<(hit?.t??Infinity)){
+    s.t=0;hurt(9,s.from||s.p)
+   }else if(hit){
+    s.t=0;on('thud',{p:hit.p,n:hit.n,m:hit.b?.pieces[hit.i]?.m??-1})
+   }else s.p=add(s.p,mul(n,reach))
   }
   bolts=bolts.filter(s=>s.t>0)
   if(S.now()-me.hurt>9&&me.hp<100)me.hp=min(100,me.hp+dt*.7)
  }
- return {tick,hurt,explode,sparks,light,food,mobs,spawnSlime,spawnDrone,spawnRobot,bolts:()=>bolts,fires:()=>fires,warm}
+ return {remaining,defeated,tick,hurt,explode,sparks,light,food,mobs,spawnSlime,spawnDrone,spawnRobot,bolts:()=>bolts,fires:()=>fires,warm}
 }

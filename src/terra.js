@@ -36,7 +36,7 @@ function terra(seed=1){
   ['hematite',1,[.28,.45,.3,.25,.7]],['pyrite',1,[.3,.3,.35,.25,.6]],['clay',3,[.8,.1,.2,.8,.1]],['sandstone',3,[0,.6,0,0,.05]],['boom',2,[0,.12,.03,0,.45]],
   ['hay',3,[.5,.3,.05,.25,.1]],['fruit',2,[.35,.03,.05,.5,0]],['resin',1,[.1,0,.3,.55,0]],['fumarole',1,[0,0,0,0,.6]]
  ]
- const starter=[['branch',2.2,-6],['branch',-2.6,-8],['branch',4.4,-10.5],['pebble',.4,-5],['pebble',1.4,-7.4],['pebble',-1.2,-6.6],['pebble',3.4,-4.6],['tree',-5.5,-13],['tree',7.5,-15],['pyrite',-7.5,-6],['hematite',9.5,-6.5],['boulder',-10,-11],['hay',5.6,-4.4],['hay',-4.4,-4.2],['hay',-9.2,-8],['fruit',-3.4,-11],['hematite',11.2,-9.4],['boulder',6.2,-11.5],['pebble',.48,-3.55]]
+ const starter=[['branch',2.2,-6],['branch',-2.6,-8],['branch',4.4,-10.5],['pebble',.4,-5],['pebble',1.4,-7.4],['pebble',-1.2,-6.6],['pebble',3.4,-4.6],['tree',-5.5,-13],['tree',7.5,-15],['pyrite',-7.5,-6],['hematite',9.5,-6.5],['boulder',-10,-11],['hay',5.6,-4.4],['hay',-4.4,-4.2],['hay',-9.2,-8],['fruit',-3.4,-11],['hematite',11.2,-9.4],['boulder',6.2,-11.5],['pebble',.48,-3.55],['branch',1.6,-2.5],['pebble',-1.2,-3.48]]
  function objects(cx,cz){
   let list=[]
   table.forEach(([kind,tries,odds],t)=>{

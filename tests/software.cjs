@@ -25,10 +25,13 @@ const {play,softwareView,sampleBook}=new Function(read('build/Forge.html').split
  g.resize(844,390);g.press('w',true)
  let times=[]
  for(let i=0;i<Number(process.argv[2]||40);i++){
+  // The native test canvas retains every putImageData until its surface is
+  // reset. Discard presented frames while keeping renderer and world alive.
+  if(i%12===0)world.width=world.width
   let t=performance.now()
   g.look(3,Math.sin(i/40),.0024);g.frame(1/30)
   times.push(performance.now()-t)
-  if(i%5000===4999)console.log(i+1,Math.round(process.memoryUsage().rss/1048576),"MiB",s.bodies.size,"active bodies")
+  if(i%1000===999)console.log(i+1,Math.round(process.memoryUsage().rss/1048576),"MiB",s.bodies.size,"active bodies")
  }
  times.sort((a,b)=>a-b)
  console.log('Software view',times.length,'frames, median',times[times.length>>1].toFixed(2),'ms p95',times[Math.floor(times.length*.95)].toFixed(2))
