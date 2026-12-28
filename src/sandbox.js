@@ -417,7 +417,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
    remember({before,after:parts.map(x=>x.id)});return on('leaf',{p:h.p})
   }
   let hard=m=>matterList[m].hard>=.6&&!isDev(m),sparky=m=>m===3||m===4
-  if((sparky(q.m)&&hard(edge.m))||(sparky(edge.m)&&hard(q.m)))sparks(h.p)
+  if((sparky(q.m)&&hard(edge.m))||(sparky(edge.m)&&hard(q.m))){sparks(h.p);if(!h.b.rb)return}
   if(edge.m===RESIN&&q.m!==RESIN){
    if(q.m!==4)return say('樹脂は鉄に塗ると、錆を防げます')
    let b=h.b.wild?wake(h.b):h.b;b.pieces[h.i].co=1;b.rev=(b.rev||0)+1;release();on('coat',{p:h.p});return say('樹脂を塗りました。もう錆びません')
@@ -522,10 +522,22 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   let q=stockPiece(m,kind)
   hold(makeBody([q],[],[0,0,0],qId),O);on('built');return hand.b
  }
+ function blueprintSource(){
+  if(hand.b)return hand.b
+  let b=me.ride?.b||aim?.b
+  return b?.rb&&!b.wild&&!b.mob?b:null
+ }
  function register(name){
-  if(!hand.b)return say('登録したい物を手に持ってください')
+  let source=blueprintSource()
+  if(!source)return say('手に持つか、作った物に照準を合わせてください')
   if(book.length>=24)return say('設計図は24枚までです')
-  let s=packBody(hand.b);for(let q of s.s)for(let k of ['T','fu'])delete q[k];book.push({name:name||'設計図 '+(book.length+1),s,need:recipe(hand.b),mass:hand.b.mass,parts:hand.b.pieces.length,grip:hand.grip.map(milli)})
+  let carried=source===hand.b,s=carried?packBody(source):frozen(source)
+  for(let q of s.s)for(let k of ['T','fu','r','o'])delete q[k]
+  if(!carried){
+   // Store orientation relative to the builder, independent of world heading.
+   s.q=qNorm(qMul(qAxis(Y,me.yaw),s.q))
+  }
+  book.push({name:name||'設計図 '+(book.length+1),s,need:recipe(source),mass:source.mass,parts:source.pieces.length,grip:carried?hand.grip.map(milli):O,placed:!carried})
   on('book');return book[book.length-1]
  }
  // Only plain, single-piece things are used up, so nothing the player built is taken apart.
@@ -544,6 +556,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   return makeBody([{...b.pieces[0],f:best,at:null,d:0}],[],b.p,b.q)
  }
  function build(i){
+  if(me.ride)return say('乗り物から降りて作ってください')
   let plan_=typeof i==='object'?i:book[i],have=stock()
   if(hand.b)return say('先に、手に持っている物を置いてください')
   for(let m in plan_.need)if((have[m]||0)<plan_.need[m]*.995)return say('近くの'+matterList[m].name+'が足りません')
@@ -562,7 +575,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   if(b.mass<=LIFT&&!b.pieces.some(q=>q.m===SEAT)){hold(b,plan_.grip)}
   else{
    // Large things stand ready in front of the player, nose away, clear of the ground on every side.
-   if(plan_.sample)b.q=qAxis(Y,-me.yaw)
+   if(plan_.sample||plan_.placed)b.q=qMul(qAxis(Y,-me.yaw),b.q)
    let all=b.pieces.flatMap(q=>q.f),e=spanOf(all,qRot(qInv(b.q),Y)),f=[sin(me.yaw),0,-cos(me.yaw)],back=spanOf(all,qRot(qInv(b.q),f))[0],d=2.1-back,x=me.p[0]+f[0]*d,z=me.p[2]+f[2]*d,top=-Infinity
    for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)top=max(top,land.height(x+i*.9,z+j*.9))
    b.p=[x,max(top,-.3)-e[0]+.06,z];for(let q of b.pieces)q.r=0;b.fixed=false;place(b)}
@@ -635,18 +648,18 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   aim=me.ride?null:target()
  }
  // Everything that has to be written since the last save.
- function pack(){
+ function pack(full=false){
   let now=new Map()
   for(let b of bodies.values()){if(b.mob)continue;let k=ck(...flat(read(b).p));if(!now.has(k))now.set(k,[]);now.get(k).push(frozen(b))}
-  let keys=new Set([...unsaved,...liveIn,...now.keys()]),out={}
+  let keys=new Set([...(full?records.keys():[]),...unsaved,...liveIn,...now.keys()]),out={}
   for(let k of keys){let r=records.get(k)||{gone:[],b:[]};out[k]={gone:r.gone,b:r.b.concat(now.get(k)||[])}}
-  unsaved.clear();liveIn.clear();for(let k of now.keys())liveIn.add(k)
-  if(me.ride){let s=me.p;s[1]=max(s[1],land.height(s[0],s[2]))}
-  return {chunks:out,meta:{version:1,seed:land.seed,next:nextId,p:me.p.map(milli),hp:round(me.hp),clock:round(clock),found:[...found],creative:rules.creative,peace:rules.peace,yaw:me.yaw,pitch:me.pitch,hand:hand.b?{s:packBody(hand.b),grip:hand.grip}:null,book,done,pouch,home}}
+  if(!full){unsaved.clear();liveIn.clear();for(let k of now.keys())liveIn.add(k)}
+  let pos=me.p.slice();if(me.ride)pos[1]=max(pos[1],land.height(pos[0],pos[2]))
+  return {chunks:out,meta:{version:1,seed:land.seed,next:nextId,p:pos.map(milli),hp:round(me.hp),clock:round(clock),found:[...found],creative:rules.creative,peace:rules.peace,yaw:me.yaw,pitch:me.pitch,hand:hand.b?{s:packBody(hand.b),grip:hand.grip,touch:hand.touch,way:hand.way}:null,book,done,pouch,home}}
  }
  stream(true);putMe();world.step()
- if(meta.hand)hold(unpackBody(meta.hand.s),meta.hand.grip)
+ if(meta.hand)hold(unpackBody(meta.hand.s),meta.hand.touch||meta.hand.grip,meta.hand.way||0)
  aim=target()
- return {regrip,pouch,pocket,weigh,homeSpot,settle,home:()=>home,land,me,hand,mode,book,done,bodies,chunks,dirty,origin:o,step,grab,put,join,detach,turn,strike,undo,register,build,spawn,stock,sit,leave,upright,setting,eat,respawn,rules,found,gear,life,poseOf,spotOf,daylight,air,gravity,explode,hurt,place,lift,pose,target,plan,pack,scenery,eye,forward,ck,
+ return {blueprintSource,regrip,pouch,pocket,weigh,homeSpot,settle,home:()=>home,land,me,hand,mode,book,done,bodies,chunks,dirty,origin:o,step,grab,put,join,detach,turn,strike,undo,register,build,spawn,stock,sit,leave,upright,setting,eat,respawn,rules,found,gear,life,poseOf,spotOf,daylight,air,gravity,explode,hurt,place,lift,pose,target,plan,pack,scenery,eye,forward,ck,
   aim:()=>aim,swing:()=>swing,history:()=>history.length,time:()=>time,physics:world,warp(p){if(me.ride)leave();me.p=p;me.vy=0;stream(true);putMe();world.step()}}
 }

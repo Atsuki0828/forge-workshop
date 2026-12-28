@@ -8648,6 +8648,8 @@ function nature(S){
   on('spark',{p})
   for(let c of chunks.values())for(let b of [...c.wild])if(!b.fixed&&near(b.p,p)<1.5&&[HAY,8].includes(b.pieces[0].m))wake(b)
   for(let b of [...bodies.values()]){
+   // A previous effect may already have split and replaced this body.
+   if(!b.rb)continue
    let i=b.pieces.findIndex((q,i)=>(q.m===HAY||q.m===LEAF||q.m===8)&&!q.fu&&near(spotOf(b,i),p)<(q.m===LEAF?1.2:1.5))
    if(i>=0&&Math.random()<(b.pieces[i].m===LEAF?.2:.7))light(b,i)
   }
@@ -8963,6 +8965,18 @@ function machines(S){
  function hullGrid(b,k){
   let parts=k.list.map(i=>b.pieces[i]).filter(p=>p.m!==LEAF)
   if(parts.length<4)return null
+  // The build order can leave the body axes unrelated to the deck.
+  // Align to the broadest face before making cuts.
+  let area=0,frame=qId
+  for(let part of parts)for(let {p} of part.f){
+   let a=polyArea(p)
+   if(a<=area)continue
+   let normal=faceOut(p),edge=unit(sub(p[1],p[0])),side=unit(cross(edge,normal))
+   if(norm(side)<.99)continue
+   area=a;frame=qBasis(cross(normal,side),normal,side)
+  }
+  let inv=qInv(frame)
+  parts=parts.map(p=>({f:moveFaces(p.f,v=>qRot(inv,v))}))
   let bounds=parts.map(p=>[X,Y,Z].map(a=>spanOf(p.f,a)))
   let axes=[0,1,2].map(a=>{
    let edges=bounds.flatMap(e=>e[a]).sort((x,y)=>x-y),lo=edges[0],hi=edges.at(-1)
@@ -8977,13 +8991,33 @@ function machines(S){
   })
   let [nx,ny,nz]=axes.map(v=>v.length),N=nx*ny*nz
   if(!N)return null
-  let solid=new Uint8Array(N),stride=[1,nx,nx*ny]
+  let solid=new Uint8Array(N),blocked=new Uint8Array(N),stride=[1,nx,nx*ny]
   parts.forEach((p,i)=>{
    let planes=p.f.map(({p})=>{let n=faceOut(p);return [n,dot(n,p[0])+.0006]})
-   let [xs,ys,zs]=axes.map((v,a)=>v.map(([x],j)=>j).filter(j=>v[j][0]>=bounds[i][a][0]-.0006&&v[j][0]<=bounds[i][a][1]+.0006))
-   for(let z of zs)for(let y of ys)for(let x of xs){
-    let c=[axes[0][x][0],axes[1][y][0],axes[2][z][0]]
-    if(planes.every(([n,d])=>dot(n,c)<=d))solid[x+nx*(y+ny*z)]=1
+   // Clip grid lines against each convex piece. An inclined sheet can
+   // separate two air cells without containing either of their centres.
+   let ids=axes.map((v,a)=>v.map((_,j)=>j).filter(j=>v[j][0]>=bounds[i][a][0]-.0006&&v[j][0]<=bounds[i][a][1]+.0006))
+   for(let a=0;a<3;a++){
+    let u=(a+1)%3,v=(a+2)%3,axis=axes[a],step=stride[a]
+    for(let j of ids[u])for(let l of ids[v]){
+     let lo=-Infinity,hi=Infinity
+     for(let [n,d] of planes){
+      let m=d-n[u]*axes[u][j][0]-n[v]*axes[v][l][0]
+      if(n[a]>1e-9)hi=min(hi,m/n[a])
+      else if(n[a]<-1e-9)lo=max(lo,m/n[a])
+      else if(m<0){hi=-Infinity;break}
+      if(lo>hi)break
+     }
+     if(lo>hi||!Number.isFinite(hi+lo))continue
+     let start=j*stride[u]+l*stride[v]
+     for(let t=0;t<axis.length;t++){
+      let x=axis[t][0],ix=start+t*step
+      if(x>=lo&&x<=hi)solid[ix]=1
+      let left=t?axis[t-1][0]:x-axis[t][1]/2,right=t+1<axis.length?axis[t+1][0]:x+axis[t][1]/2
+      if(x>=lo&&left<=hi)blocked[ix]|=1<<(2*a)
+      if(x<=hi&&right>=lo)blocked[ix]|=2<<(2*a)
+     }
+    }
    }
   })
   let cells=[],edge=[]
@@ -8995,16 +9029,17 @@ function machines(S){
    edge[i]=[]
    for(let a=0;a<3;a++)for(let sign of [-1,1]){
     let j=idx[a]+sign,to=j<0||j>=axes[a].length?-1:i+sign*stride[a]
-    if(to>=0&&solid[to])continue
+    if((to>=0&&solid[to])||(blocked[i]&((sign<0?1:2)<<(2*a))))continue
     let face=p.slice();face[a]+=sign*d[a]/2
     edge[i].push({to,face})
    }
   }
-  return {cells,edge,wet:new Uint8Array(N),queue:new Int32Array(N)}
+  return {cells,edge,frame,inv,wet:new Uint8Array(N),queue:new Int32Array(N)}
  }
  // Flood only through openings below the waterline, including the rim of an
  // open boat. The remaining submerged air displaces water at its own centroid.
  function trapped(grid,up,y){
+  up=qRot(grid.inv,up)
   let {cells,edge,wet,queue}=grid,end=0
   wet.fill(0)
   for(let {i} of cells)for(let e of edge[i])if(e.to<0&&dot(up,e.face)+y<0){
@@ -9020,7 +9055,7 @@ function machines(S){
    sum+=vol
    for(let j=0;j<3;j++)moment[j]+=p[j]*vol
   }
-  return sum?{V:sum,c:mul(moment,1/sum)}:null
+  return sum?{V:sum,c:qRot(grid.frame,mul(moment,1/sum))}:null
  }
  function fluids(b,k,dt){
   let t=k.rb.translation(),l=arr(k.rb.linvel()),w=arr(k.rb.angvel()),speed=norm(l),spin=norm(w)
@@ -9142,6 +9177,16 @@ const sampleList=[
  {name:'石斧',note:'木を切る基本の道具',make:()=>[[rawPart(0,prism(6,.026,.022,.9)),O],[stoneOf(.12,.085,.05),[.04,.4,0],qId,0,[0,.4,0]]]},
  {name:'石のハンマー',note:'石や鉱石を割る',make:()=>[[rawPart(0,prism(6,.028,.026,.85)),O],[rawPart(1,block(.2,.11,.11)),[0,.4,0],qId,0,[0,.37,0]]]},
  {name:'いかだ',note:'水に浮く。上に乗せて使う',make:()=>{let L=[[rawPart(0,block(1.5,.1,.16,1)),O]];for(let i=0;i<5;i++)L.push([rawPart(0,prism(8,.13,.13,2.2)),[-.6+i*.3,-.17,0],qAxis(X,PI/2),0,[-.6+i*.3,-.05,0]]);L.push([devPart(SEAT),[0,.26,0],qId,0,[0,.05,0]]);return L}},
+ {name:'鉄の小舟',note:'水辺で作って操縦席で漕ぐ',make:()=>{
+  // Five plates, a dry cockpit and a seat. No special flotation flags.
+  let w=2,d=3,h=.62,t=.012,L=[[rawPart(4,block(w,t,d)),O]]
+  for(let a of [-1,1]){
+   let x=a*(w-t)/2,z=a*(d-t)/2
+   L.push([rawPart(4,block(t,h,d)),[x,(t+h)/2,0],qId,0,[x,t/2,0]])
+   L.push([rawPart(4,block(w-2*t,h,t)),[0,(t+h)/2,z],qId,0,[0,t/2,z]])
+  }
+  L.push([devPart(SEAT),[0,t/2+.21,.12],qId,0,[0,t/2,.12]])
+  return L}},
  {name:'熱エンジン車',note:'エンジンを火で熱してから乗る',make:()=>{
   let L=[[rawPart(0,block(.9,.1,1.8,1)),O],[devPart(SEAT),[0,.26,.1],qId,0,[0,.05,.1]]]
   for(let sx of [-1,1])for(let sz of [-1,1]){let e=sz>0,k=L.length;L.push([devPart(e?ENGINE:BEARING),[sx*(e?.6:.49),-.1,sz*.7],sideways(sx),0,[sx*.45,-.03,sz*.7]]);L.push([wheelOf(.34),[sx*(e?.84:.61),-.1,sz*.7],qAxis(Z,PI/2),k,[sx*(e?.75:.525),-.1,sz*.7]])}
@@ -9580,7 +9625,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
    remember({before,after:parts.map(x=>x.id)});return on('leaf',{p:h.p})
   }
   let hard=m=>matterList[m].hard>=.6&&!isDev(m),sparky=m=>m===3||m===4
-  if((sparky(q.m)&&hard(edge.m))||(sparky(edge.m)&&hard(q.m)))sparks(h.p)
+  if((sparky(q.m)&&hard(edge.m))||(sparky(edge.m)&&hard(q.m))){sparks(h.p);if(!h.b.rb)return}
   if(edge.m===RESIN&&q.m!==RESIN){
    if(q.m!==4)return say('樹脂は鉄に塗ると、錆を防げます')
    let b=h.b.wild?wake(h.b):h.b;b.pieces[h.i].co=1;b.rev=(b.rev||0)+1;release();on('coat',{p:h.p});return say('樹脂を塗りました。もう錆びません')
@@ -9685,10 +9730,22 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   let q=stockPiece(m,kind)
   hold(makeBody([q],[],[0,0,0],qId),O);on('built');return hand.b
  }
+ function blueprintSource(){
+  if(hand.b)return hand.b
+  let b=me.ride?.b||aim?.b
+  return b?.rb&&!b.wild&&!b.mob?b:null
+ }
  function register(name){
-  if(!hand.b)return say('登録したい物を手に持ってください')
+  let source=blueprintSource()
+  if(!source)return say('手に持つか、作った物に照準を合わせてください')
   if(book.length>=24)return say('設計図は24枚までです')
-  let s=packBody(hand.b);for(let q of s.s)for(let k of ['T','fu'])delete q[k];book.push({name:name||'設計図 '+(book.length+1),s,need:recipe(hand.b),mass:hand.b.mass,parts:hand.b.pieces.length,grip:hand.grip.map(milli)})
+  let carried=source===hand.b,s=carried?packBody(source):frozen(source)
+  for(let q of s.s)for(let k of ['T','fu','r','o'])delete q[k]
+  if(!carried){
+   // Store orientation relative to the builder, independent of world heading.
+   s.q=qNorm(qMul(qAxis(Y,me.yaw),s.q))
+  }
+  book.push({name:name||'設計図 '+(book.length+1),s,need:recipe(source),mass:source.mass,parts:source.pieces.length,grip:carried?hand.grip.map(milli):O,placed:!carried})
   on('book');return book[book.length-1]
  }
  // Only plain, single-piece things are used up, so nothing the player built is taken apart.
@@ -9707,6 +9764,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   return makeBody([{...b.pieces[0],f:best,at:null,d:0}],[],b.p,b.q)
  }
  function build(i){
+  if(me.ride)return say('乗り物から降りて作ってください')
   let plan_=typeof i==='object'?i:book[i],have=stock()
   if(hand.b)return say('先に、手に持っている物を置いてください')
   for(let m in plan_.need)if((have[m]||0)<plan_.need[m]*.995)return say('近くの'+matterList[m].name+'が足りません')
@@ -9725,7 +9783,7 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   if(b.mass<=LIFT&&!b.pieces.some(q=>q.m===SEAT)){hold(b,plan_.grip)}
   else{
    // Large things stand ready in front of the player, nose away, clear of the ground on every side.
-   if(plan_.sample)b.q=qAxis(Y,-me.yaw)
+   if(plan_.sample||plan_.placed)b.q=qMul(qAxis(Y,-me.yaw),b.q)
    let all=b.pieces.flatMap(q=>q.f),e=spanOf(all,qRot(qInv(b.q),Y)),f=[sin(me.yaw),0,-cos(me.yaw)],back=spanOf(all,qRot(qInv(b.q),f))[0],d=2.1-back,x=me.p[0]+f[0]*d,z=me.p[2]+f[2]*d,top=-Infinity
    for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)top=max(top,land.height(x+i*.9,z+j*.9))
    b.p=[x,max(top,-.3)-e[0]+.06,z];for(let q of b.pieces)q.r=0;b.fixed=false;place(b)}
@@ -9798,19 +9856,19 @@ if(is.groups.length>1)rb.setAdditionalSolverIterations(10);   if(b.mob&&list.len
   aim=me.ride?null:target()
  }
  // Everything that has to be written since the last save.
- function pack(){
+ function pack(full=false){
   let now=new Map()
   for(let b of bodies.values()){if(b.mob)continue;let k=ck(...flat(read(b).p));if(!now.has(k))now.set(k,[]);now.get(k).push(frozen(b))}
-  let keys=new Set([...unsaved,...liveIn,...now.keys()]),out={}
+  let keys=new Set([...(full?records.keys():[]),...unsaved,...liveIn,...now.keys()]),out={}
   for(let k of keys){let r=records.get(k)||{gone:[],b:[]};out[k]={gone:r.gone,b:r.b.concat(now.get(k)||[])}}
-  unsaved.clear();liveIn.clear();for(let k of now.keys())liveIn.add(k)
-  if(me.ride){let s=me.p;s[1]=max(s[1],land.height(s[0],s[2]))}
-  return {chunks:out,meta:{version:1,seed:land.seed,next:nextId,p:me.p.map(milli),hp:round(me.hp),clock:round(clock),found:[...found],creative:rules.creative,peace:rules.peace,yaw:me.yaw,pitch:me.pitch,hand:hand.b?{s:packBody(hand.b),grip:hand.grip}:null,book,done,pouch,home}}
+  if(!full){unsaved.clear();liveIn.clear();for(let k of now.keys())liveIn.add(k)}
+  let pos=me.p.slice();if(me.ride)pos[1]=max(pos[1],land.height(pos[0],pos[2]))
+  return {chunks:out,meta:{version:1,seed:land.seed,next:nextId,p:pos.map(milli),hp:round(me.hp),clock:round(clock),found:[...found],creative:rules.creative,peace:rules.peace,yaw:me.yaw,pitch:me.pitch,hand:hand.b?{s:packBody(hand.b),grip:hand.grip,touch:hand.touch,way:hand.way}:null,book,done,pouch,home}}
  }
  stream(true);putMe();world.step()
- if(meta.hand)hold(unpackBody(meta.hand.s),meta.hand.grip)
+ if(meta.hand)hold(unpackBody(meta.hand.s),meta.hand.touch||meta.hand.grip,meta.hand.way||0)
  aim=target()
- return {regrip,pouch,pocket,weigh,homeSpot,settle,home:()=>home,land,me,hand,mode,book,done,bodies,chunks,dirty,origin:o,step,grab,put,join,detach,turn,strike,undo,register,build,spawn,stock,sit,leave,upright,setting,eat,respawn,rules,found,gear,life,poseOf,spotOf,daylight,air,gravity,explode,hurt,place,lift,pose,target,plan,pack,scenery,eye,forward,ck,
+ return {blueprintSource,regrip,pouch,pocket,weigh,homeSpot,settle,home:()=>home,land,me,hand,mode,book,done,bodies,chunks,dirty,origin:o,step,grab,put,join,detach,turn,strike,undo,register,build,spawn,stock,sit,leave,upright,setting,eat,respawn,rules,found,gear,life,poseOf,spotOf,daylight,air,gravity,explode,hurt,place,lift,pose,target,plan,pack,scenery,eye,forward,ck,
   aim:()=>aim,swing:()=>swing,history:()=>history.length,time:()=>time,physics:world,warp(p){if(me.ride)leave();me.p=p;me.vy=0;stream(true);putMe();world.step()}}
 }
 
@@ -10378,11 +10436,34 @@ function play(canvas,host,R){
  const gold='#ffc56c',navy='#0d2436',paper='#f6f3e6',mint='#7be6d3',muted='#a9bccb',red='#ff7a66',{floor}=Math
  let W=800,H=600,fitK=1,inT=0,inR=0,inB=0,inL=0,page=host.title?'title':'',back='',hit=[],touches=new Map(),keys={},messages=[],time=0,saveAt=4,saveFail=false,leaf=0,shake=0,bob=0,stepAt=0,wait=1
  let set={...playDefault,...(host.settings||{})},sim,resumed=!!host.saved?.meta
- function begin(saved){sim=sandbox(R,{seed:host.seed||1,saved,event});view.attach(sim);return sim}
+ let pending=new Map(),generation=0
+ function begin(saved){
+  let prev=sim
+  sim=sandbox(R,{seed:host.seed||1,saved,event})
+  generation++;pending.clear();view.attach(sim);prev?.physics.free()
+  return sim
+ }
  begin(host.saved)
  function applySettings(change){Object.assign(set,change);host.keep?.(set);view.settings(set);audio?.settings(set);if(!set.shake)shake=0}
  applySettings({})
- function save(){try{let r=host.save?.(sim.pack());r?.then?.(()=>{saveFail=false},()=>{saveFail=true})}catch{saveFail=true}}
+ // A chunk stays in the next write until IndexedDB commits its revision.
+ // An old transaction must not clear a newer edit or a new world.
+ function save(){
+  if(!host.save)return
+  let id=++generation
+  try{
+   let packet=sim.pack()
+   for(let [k,v] of Object.entries(packet.chunks))pending.set(k,v)
+   packet.chunks=Object.fromEntries(pending)
+   let success=()=>{
+    if(id!==generation)return
+    pending.clear();saveFail=false
+   }
+   let result=host.save(packet)
+   if(result?.then)result.then(success,()=>{if(id===generation)saveFail=true})
+   else success()
+  }catch{saveFail=true}
+ }
  const say=msg=>{messages=[{msg,end:time+2.8}]}
 
  // ---- hints: a suggested order, never a requirement
@@ -10394,7 +10475,7 @@ function play(canvas,host,R){
   ['tree','木の幹を石斧で叩く。黄色い輪が切れる場所','木を切り倒そう'],
   ['plank','倒した木で「切る向き」を縦にして叩く','丸太を縦に割ると、板になる'],
   ['fix','板を持って「くっつける」→ 地面に照準で固定','地面に固定して、壁や柱を立てよう'],
-  ['book','作った物を持って「設計図」から登録','気に入った物は設計図に残せる'],
+  ['book','手に持つか、作った物に照準を合わせて「設計図」から登録','気に入った物は設計図に残せる'],
   ['fire','黄鉄鉱を石に打ちつけ、火花を枯れ草に飛ばす','火を起こそう'],
   ['iron','たき火を石で囲うと熱くなる。赤鉄鉱をそばに置く','600℃以上で、赤鉄鉱が鉄になる'],
   ['forge','赤く焼けた鉄を、道具で「振る」','熱い鉄は叩くと薄く伸びる'],
@@ -10447,9 +10528,11 @@ function play(canvas,host,R){
   view.resize(w,h,host.dpr||1)
   if(turned)reset()
  }
- function reset(){keys={};touches.clear()}
+ function reset(){hit=[];keys={};touches.clear();pinch=null;jumpBuffer=0;looking=false}
  const right=()=>W-inR,base=()=>H-inB,tall=()=>W<H,compact=()=>H<500
- const fov=()=>tall()?72:62
+ let magnification=1,pinch=null,jumpBuffer=0
+ const zoom=factor=>{if(!page)magnification=clip(magnification*factor,1,3)}
+ const fov=()=>2*Math.atan(Math.tan((tall()?72:62)*rad/2)/magnification)/rad
  function ray(x,y){
   let f=sim.forward(),r=[cos(sim.me.yaw),0,sin(sim.me.yaw)],u=cross(r,f),lens=H/2/Math.tan(fov()*rad/2)
   return unit(add(f,add(mul(r,(x-W/2)/lens),mul(u,(H/2-y)/lens))))
@@ -10503,7 +10586,7 @@ function play(canvas,host,R){
   }
   d[name]?.();c.restore()
  }
- function btn(t,x,y,w,h,fn,on=false,size=14,off=false){rect(x,y,w,h,on?gold:'#16334aee',12,on?'#fff3':'#ffffff22');label(t,x+w/2,y+h/2,size,off?'#7890a2':on?navy:paper,'center',w-10);hit.push({t,x,y,w,h,fn})}
+ function btn(t,x,y,w,h,fn,on=false,size=14,off=false){rect(x,y,w,h,on?gold:'#16334aee',12,on?'#fff3':'#ffffff22');if(size>1)label(t,x+w/2,y+h/2,size,off?'#7890a2':on?navy:paper,'center',w-10);hit.push({t,x,y,w,h,fn})}
  function knob(t,name,x,y,r,fn,on=false,pulse=false){
   disc(x,y+2,r,'#0004');disc(x,y,r,on?'#ffc56cf2':'#10293ce0');ringAt(x,y,r-1,on?'#fff8':'#ffffff38')
   if(pulse)ringAt(x,y,r+3+sin(time*5)*2,gold,3)
@@ -10516,9 +10599,12 @@ function play(canvas,host,R){
  function way(Rt,T){
   let me=sim.me,m=null,far=9e9
   for(let p of sim.land.landmarks(me.p[0],me.p[2])){let d=hypot(p.x-me.p[0],p.z-me.p[2]);if(d>18&&d<far&&(p.kind!=='space'||me.p[1]>300)&&!(sim.done.seen||[]).includes(p.cx+','+p.cz)){far=d;m=p}else if(d<=18&&abs(p.h-me.p[1])<12&&!(sim.done.seen||(sim.done.seen=[])).includes(p.cx+','+p.cz))sim.done.seen.push(p.cx+','+p.cz)}
+  if(sim.done.pin){
+   m=sim.done.pin;far=hypot(m.x-me.p[0],m.z-me.p[2])
+  }
   if(!m)return 0
   let t=m.name+' '+(far<1000?round(far)+'m':(far/1000).toFixed(1)+'km')+(m.h-me.p[1]>25?' 上空':''),w=measureText(t,11.5)+38,a=Math.atan2(m.x-me.p[0],-(m.z-me.p[2]))-me.yaw,x=inL+10,y=T+62
-  rect(x,y,w,24,'#0d2436b8',12);c.save();c.translate(x+15,y+12);c.rotate(a);c.fillStyle='#8fd8ff';c.beginPath();c.moveTo(0,-7);c.lineTo(5,5);c.lineTo(0,2.5);c.lineTo(-5,5);c.fill();c.restore();label(t,x+27,y+12,11.5,'#cfeaff');return 30
+  rect(x,y,w,24,'#0d2436b8',12);c.save();c.translate(x+15,y+12);c.rotate(a);c.fillStyle=sim.done.pin?gold:'#8fd8ff';c.beginPath();c.moveTo(0,-7);c.lineTo(5,5);c.lineTo(0,2.5);c.lineTo(-5,5);c.fill();c.restore();label(t,x+27,y+12,11.5,'#cfeaff');return 30
  }
  // A small flat-shaded picture of a thing, for the pouch and the blueprints.
  const thumbs=new WeakMap(),devTint={18:0x8b9ab3,19:0xe0553f,20:0x4a90d0,21:0x3fa86c,22:0x2f58b8,23:0xeee6d2,24:0x7a66c8,25:0xffd978,26:0xf5923b,27:0xe8dcc4,28:0xb83450,29:0x4a5868,30:0x97a4b0}
@@ -10577,7 +10663,7 @@ function play(canvas,host,R){
  }
  function stick(L,D){
   if(!host.touch)return
-  let j=[...touches.values()].find(v=>v.type==='joy'),run=j&&hypot(j.dx,j.dy)>.97
+  let j=[...touches.values()].find(v=>v.type==='joy'),run=j?.run
   disc(L+82,D-86,58,'#0d243688');ringAt(L+82,D-86,57,run?gold:'#ffffff55');disc(L+82+(j?.dx||0)*38,D-86+(j?.dy||0)*38,25,'#ffffffcc')
   hit.push({t:'操縦',x:0,y:D-168,w:L+166,h:H-D+168,fn:'joy'})
  }
@@ -10588,7 +10674,7 @@ function play(canvas,host,R){
   let bad=me.speed<1.5&&sim.gear.trouble(r.b);if(bad){let ww=min(W-L-(W-Rt)-24,320),l=wrap(bad,ww-24,12.5),y_=H/2-90;rect(W/2-ww/2,y_,ww,16+l.length*18,'#3a1f1ae8',13,'#ffb08a55');l.forEach((t,i)=>label(t,W/2,y_+17+i*18,12.5,'#ffd9b0','center',ww-16))}
   if(h>8&&me.speed>4&&!g.rockets)doneStep('fly');if(me.p[1]>1200&&!sim.done.space){doneStep('space');say('宇宙に到達しました！')}
   if(g.cap&&me.speed>2)doneStep('power')
-  knob('上昇','jump',X,Y,38,'jump',!!keys.jump);knob('降りる','close',X-78,Y+12,28,()=>sim.leave());knob('起こす','flip',X,Y-80,27,()=>sim.upright())
+  knob('上昇','jump',X,Y,38,'jump',!!held("jump"));knob('降りる','close',X-78,Y+12,28,()=>sim.leave());knob('起こす','flip',X,Y-80,27,()=>sim.upright())
   stick(L,D)
   if(!host.touch&&W>900&&!compact()){let t='W S 前後 ・ A D 左右 ・ Space 上昇 ・ F 降りる ・ R 起こす',ww=measureText(t,12)+28;rect(L+10,D-42,ww,30,'#0d2436b8',15);label(t,L+24,D-27,12)}
  }
@@ -10609,7 +10695,7 @@ function play(canvas,host,R){
   let L=inL,T=inT,Rt=right(),D=base(),me=sim.me,b=sim.hand.b,m=sim.mode,h=sim.aim(),land=sim.land,x=me.p[0],z=me.p[2]
   // place, warmth and the way home
   let hm=sim.home(),hx=x-hm[0],hz=z-hm[1],away=hypot(hx,hz),text=land.biomeNames[land.biome(x,z)]+'  '+land.warmth(x,z)+'℃',w=measureText(text,12.5)+(away>25?104:24)
-  w+=20;rect(L+10,T+10,w,30,'#0d2436cc',15);label(text,L+22,T+25,12.5);{let k=sim.daylight(),X_=L+(away>25?w-82:w-6),Y_=T+25;if(k>.4){disc(X_,Y_,5,gold);c.strokeStyle=gold;c.lineWidth=1.6;for(let i=0;i<8;i++){let a=i*PI/4;c.beginPath();c.moveTo(X_+cos(a)*7,Y_+sin(a)*7);c.lineTo(X_+cos(a)*9,Y_+sin(a)*9);c.stroke()}}else{disc(X_,Y_,6.5,'#cfe0f5');disc(X_+3,Y_-2.5,5.5,'#0d2436')}}
+  w=min(w+20,Rt-L-176);rect(L+10,T+10,w,30,'#0d2436cc',15);label(text,L+22,T+25,12.5,paper,'left',w-(away>25?114:38));{let k=sim.daylight(),X_=L+(away>25?w-82:w-6),Y_=T+25;if(k>.4){disc(X_,Y_,5,gold);c.strokeStyle=gold;c.lineWidth=1.6;for(let i=0;i<8;i++){let a=i*PI/4;c.beginPath();c.moveTo(X_+cos(a)*7,Y_+sin(a)*7);c.lineTo(X_+cos(a)*9,Y_+sin(a)*9);c.stroke()}}else{disc(X_,Y_,6.5,'#cfe0f5');disc(X_+3,Y_-2.5,5.5,'#0d2436')}}
   if(away>25){
    let a=Math.atan2(-hx,hz)-me.yaw,X=L+w-62
    c.save();c.translate(X,T+25);c.rotate(a);c.fillStyle=gold;c.beginPath();c.moveTo(0,-8);c.lineTo(5.5,6);c.lineTo(0,3);c.lineTo(-5.5,6);c.fill();c.restore();label((away<1000?round(away)+' m':(away/1000).toFixed(1)+' km'),X+13,T+25,11.5,gold)
@@ -10618,11 +10704,16 @@ function play(canvas,host,R){
   if(!sim.rules.creative){let ww=min(130,Rt-L-190);rect(L+10,T+44,ww,12,'#0d2436cc',6);rect(L+11,T+45,max(8,(ww-2)*me.hp/100),10,me.hp<35?red:mint,5)}
   else label('クリエイティブ',L+14,T+51,11,gold)
   knob('メニュー','menu',Rt-32,T+32,23,()=>open_('pause'));knob('地図','map',Rt-84,T+32,23,()=>open_('map'));knob('設計図','book',Rt-136,T+32,23,()=>open_('book'))
+  if(magnification>1.005){
+   let w=76,x=Rt-62-w
+   btn('×'+magnification.toFixed(1)+' 戻す',x,T+60,w,32,()=>{magnification=1},true,11)
+  }
   if(me.ride)return drive(L,T,Rt,D)
   if(sim.rules.creative)knob('素材','grab',Rt-32,T+86,23,()=>open_('stock'));else if(sim.history())knob('1手戻す','undo',Rt-32,T+86,23,()=>sim.undo())
-  let y=T+64+way(Rt,T),step=set.hint&&hint()
-  if(step){
-   let ww=min(compact()?300:330,Rt-L-20),lines=wrap(step[1],ww-26,12.5)
+  let y=T+64+way(Rt,T),step=set.hint&&(!sim.rules.creative||chosen)&&hint()
+  if(magnification>1.005)y=max(y,T+98)
+  if(step&&!m.join&&!(compact()&&b)){
+   let ww=min(compact()?300:330,Rt-L-(y<T+111?70:20)),lines=wrap(step[1],ww-26,12.5)
    rect(L+10,y,ww,30+lines.length*17,'#0d2436d8',13);label(step[2],L+22,y+15,11,gold,'left',ww-26);lines.forEach((t,i)=>label(t,L+22,y+34+i*17,12.5,paper,'left',ww-26));y+=38+lines.length*17
   }
   if(b&&!m.join){
@@ -10631,7 +10722,7 @@ function play(canvas,host,R){
    label('威力 '+round(blow(s,0))+(s.crush?'（岩 '+round(blow(s,1))+'）':'')+'　1振り '+s.time.toFixed(1)+'秒　'+(b.pieces[0].T>50||b.pieces[0].fu?round(max(...b.pieces.map(q=>q.T||0)))+'℃':''),L+22,y+30,11,mint,'left',ww-84)
    let q=b.pieces[s.piece],k=(q.w||0)/wearLimit(q);if(k>.5)rect(L+22,y+38,(ww-90)*(1-k),3,k>.8?red:gold,1.5)
   }
-  pointer();slots(L,Rt,D)
+  if(step&&!m.join&&!sim.done.pin)pointer();slots(L,Rt,D)
   // crosshair and what it points at
   let cx=W/2,cy=H/2
   ringAt(cx,cy,9,h?.b?'#ffc56c':'#ffffffaa',2);disc(cx,cy,1.8,'#fff')
@@ -10660,7 +10751,7 @@ function play(canvas,host,R){
    knob('決定','check',X,Y,38,()=>sim.join(),!!ghost&&!ghost.free);knob('やめる','close',X-78,Y+12,26,()=>{m.join=false})
    knob('横に回す','spinY',X,Y-78,27,()=>sim.turn('y'));knob('縦に回す','spinX',X-66,Y-54,27,()=>sim.turn('x'));knob('ひねる','spinZ',X-66,Y-114,27,()=>sim.turn('z'));knob(m.snap?'吸着 45°':'自由 15°','magnet',X,Y-140,27,()=>{m.snap=!m.snap},m.snap)
   }else if(b){
-   knob('振る','swing',X,Y,38,'swing',!!keys.swing);knob('置く','put',X-78,Y+12,27,()=>sim.put())
+   knob('振る','swing',X,Y,38,'swing',!!(keys.swing||held("swing")));knob('置く','put',X-78,Y+12,27,()=>sim.put())
    knob('くっつける','join',X-66,Y-54,28,()=>{m.join=true;m.turn=qId},false,want==='axe'&&b.pieces.some(q=>q.m!==0)||want==='fix');knob('ジャンプ','jump',X,Y-78,26,'jump')
    knob(m.cut?'切る：縦':'切る：横',m.cut?'rip':'cut',X,Y-138,26,()=>{m.cut=1-m.cut},!!m.cut,want==='plank'&&!m.cut);sim.life.food(b)?knob('食べる','eat',X-66,Y-112,25,()=>sim.eat(),true):knob('投げる','throw',X-66,Y-112,25,()=>sim.put(true))
   }else{
@@ -10685,7 +10776,7 @@ function play(canvas,host,R){
  function list(items,x,y,w,h,cols){let rows=Math.ceil(items.length/cols),r=min(54,h/rows),cw=(w-(cols-1)*8)/cols;items.forEach(([t,fn,on],i)=>btn(t,x+(i%cols)*(cw+8),y+floor(i/cols)*r,cw,r-7,fn,on,13.5))}
  function pause(){
   let cols=H<560?2:1,[x,y,w,h]=card(cols>1?560:400,cols>1?330:620)
-  label('メニュー',x+18,y+28,19);label(saveFail?'この端末では保存できません':'自動で保存されます',x+18,y+54,12,saveFail?red:muted)
+  label('メニュー',x+18,y+28,19);label(saveFail?'保存失敗。ファイルに書き出してください':'自動で保存されます',x+18,y+54,12,saveFail?red:muted)
   list([['ゲームに戻る',()=>open_(''),true],[sim.rules.creative?'通常モードにする':'クリエイティブモードにする',()=>{sim.rules.creative=!sim.rules.creative;sim.me.hp=100;say(sim.rules.creative?'ダメージなし、素材と設計図が無料、ジャンプ長押しで上昇':'通常モードに戻りました');open_('')},sim.rules.creative],[sim.rules.peace?'敵：出ない':'敵：出る',()=>{sim.rules.peace=!sim.rules.peace}],['目標　'+hints.filter(h=>sim.done[h[0]]).length+'／'+hints.length,()=>open_('goals')],['設計図',()=>open_('book')],['設定',()=>open_('settings')],['操作と遊び方',()=>open_('help')],['地図',()=>open_('map')],['復活地点へ帰る',()=>{sim.warp(sim.homeSpot());wait=1;open_('')}],['精密工作モード ↗',()=>{save();host.bench?.()}],['セーブの書き出し・読み込み',()=>open_('backup')],['世界を最初から作り直す',()=>open_('confirm')]],x+14,y+74,w-28,h-82,cols)
  }
  function settings(){
@@ -10718,7 +10809,7 @@ function play(canvas,host,R){
   let [x,y,w,h]=card(460,520),b=w-46,size=compact()?11:12.5,gap=compact()?14:17
   label('操作と遊び方',x+18,y+28,19)
   let all=[
-   ['決まったレシピはありません。割る・くっつける・熱するの組み合わせで、何でも作れます。','「振る」で叩くと、黄色い輪の場所で割れます。「切る」の横・縦で向きを変えます。','「くっつける」で半透明の位置を確かめて「決定」。地面に向けると固定できます。','道具の威力は、重さ・刃の薄さ・柄の長さ・持つ位置で決まります。',host.touch?'左のスティックで移動（いっぱいに倒すと走る）、空いた所をなぞって見回し、物をタップして持つ。':'WASD 移動、Shift 走る、Space ジャンプ、E くっつける、Q 投げる・食べる、C 切る向き、R・T・G 回す、X 切り離す、Z 戻す、F 乗る・設定、B 設計図。'],
+   ['決まったレシピはありません。割る・くっつける・熱するの組み合わせで、何でも作れます。','「振る」で叩くと、黄色い輪の場所で割れます。「切る」の横・縦で向きを変えます。','「くっつける」で半透明の位置を確かめて「決定」。地面に向けると固定できます。','道具の威力は、重さ・刃の薄さ・柄の長さ・持つ位置で決まります。',host.touch?'左のスティックで移動（いっぱいに倒すと走る）、空いた所をなぞって見回し、物をタップして持つ。空いた所を2本指で広げると拡大。':'WASD 移動、Shift 走る、Space ジャンプ、E くっつける、Q 投げる・食べる、C 切る向き、R・T・G 回す、X 切り離す、Z 戻す、F 乗る・設定、B 設計図。ホイールで拡大、0で戻す。'],
    ['黄鉄鉱や鉄を石に打つと火花が出て、枯れ草に火が付きます。','火を石や粘土で囲うほど熱くなります。赤鉄鉱は600℃で鉄、粘土は600℃でレンガ、砂岩は880℃でガラスになります。','赤く焼けた鉄は叩くと伸びます。鉄は水の中で錆びます。樹脂を持って叩くと防げます。','木の実と、小さく切った青スライムは食べられます。焼きすぎに注意。木の実を地面に固定すると木に育ちます。','赤は突進、緑は爆発、青は逃げます。スライムは木の実に向かって進みます。'],
    ['ベアリング・モーター・熱エンジンは、オレンジの面に付けた物が回ります。','熱エンジンは周りとの温度差で回ります。火のそばで熱してください。','電気は、触れ合う鉄と機械の部品だけを伝わります。スイッチとトランジスタは両端の間を切り替え、トランジスタは横に電気が来ると通します。','部品を見て「設定」を押すと、前後・舵・上昇などの役割を変えられます。舵は、縦に付けたモーターの下に車輪を付けます。','翼は少し上向き、プロペラは羽根を少しねじると力が出ます。逆に進むときは「前後（逆）」に。','ロケットは火薬を持って叩くと燃料を補給できます。武装を外したドローンの浮遊核は、物を浮かせます。'],
    ['鉄の船を作るには「素材」で「薄板」→「鉄」を選びます。底を広くし、四方を板で囲みましょう。','船べりを越えるまで荷物を積んだり、水面下にすき間があったりすると浸水します。','火薬と混酸は「素材」から出せます。通常モードでは遺跡や工場で黄緑色の混酸を探そう。','火薬の爆発を強める素材は混酸です。黄スライムにはこの効果はありません。']
@@ -10727,37 +10818,77 @@ function play(canvas,host,R){
   label((leaf+1)+' / '+all.length,x+w-18,y+28,12,muted,'right')
   btn('次のページ',x+14,y+h-48,w/2-18,38,()=>{leaf=(leaf+1)%all.length});btn('閉じる',x+w/2+4,y+h-48,w/2-18,38,()=>open_(back==='title'?'title':''),true)
  }
- let shelf=0,samples=null
+ let shelf=0,samples=null,selected=null,materialPage=0
  function book(){
-  let [x,y,w,h]=card(480,580),b=sim.hand.b,have=sim.stock(),head=compact()?92:150,each=max(1,floor((h-head-56)/84)),list=shelf?(samples||(samples=sampleBook())):sim.book,pages=max(1,Math.ceil(list.length/each));leaf=min(leaf,pages-1)
+  let [x,y,w,h]=card(480,580),b=sim.blueprintSource(),have=sim.stock(),head=compact()?92:150,each=max(1,floor((h-head-56)/84)),list=shelf?(samples||(samples=sampleBook())):sim.book,pages=max(1,Math.ceil(list.length/each));leaf=min(leaf,pages-1)
+  let register=()=>{if(sim.register(b&&nameOf(b).slice(0,14)+' '+(sim.book.length+1))){leaf=99;save()}}
+  let source=sim.hand.b?'手に持っている物を登録':sim.me.ride?'乗っている機体を登録':'照準の物を登録'
   label('設計図',x+18,y+26,18)
   btn('自分の設計図',x+w-246,y+10,114,32,()=>{shelf=0;leaf=0},!shelf,12.5);btn('見本',x+w-126,y+10,112,32,()=>{shelf=1;leaf=0},!!shelf,12.5)
-  label(shelf?'材料が近く（9m以内）にあれば、そのまま作れます':'近く（9m以内）に落ちている素材を使って組み立てます',x+18,y+56,11,muted,'left',w-36)
-  if(!shelf&&!compact())btn(b?'手に持っている物を登録':'物を手に持つと登録できます',x+14,y+68,w-28,38,()=>{if(sim.register(b&&nameOf(b).slice(0,14)+' '+(sim.book.length+1)))leaf=99},!!b,14,!b)
+  label(sim.rules.creative?'クリエイティブ　材料は不要です':shelf?'材料が近く（9m以内）にあれば、そのまま作れます':'近く（9m以内）に落ちている素材を使って組み立てます',x+18,y+56,11,muted,'left',w-36)
+  if(!shelf&&!compact())btn(b?source:'手に持つか、作った物に照準を合わせる',x+14,y+68,w-28,38,register,!!b,14,!b)
   else if(shelf&&!compact())wrap('作ってから分解したり、部品を足したりできます。素材を集めずに試すなら、メニューからクリエイティブモードへ。',w-36,11.5).forEach((t,i)=>label(t,x+18,y+78+i*17,11.5,paper,'left',w-36))
   list.slice(leaf*each,leaf*each+each).forEach((p,i)=>{
    let n=leaf*each+i,Y=y+head-22+i*84,ok=true,X=x+90,free=sim.rules.creative
    rect(x+14,Y,w-28,76,'#17344a',12);thumb(p.s,x+20,Y+8,60)
    label(p.name+'　'+p.parts+'部品　'+kg(p.mass),X,Y+16,13.5,paper,'left',w-110)
    if(p.note)label(p.note,X,Y+34,11,gold,'left',w-(shelf?170:240))
-   let col=[],line=0,y0=Y+(p.note?51:38);for(let m in p.need){let g=(have[m]||0)>=p.need[m]*.995,unit_=isDev(+m)?p.need[m]/solid(devShape[m]()).V:0,t=matterList[m].name+(unit_?'×'+round(unit_):' '+(p.need[m]*matterList[m].rho).toFixed(p.need[m]*matterList[m].rho<10?1:0)+'kg'),ww=measureText(t,10.5)+9;ok=ok&&g;if(X+ww>x+w-(shelf?84:140)&&line<1){X=x+90;line++}if(X+ww<x+w-14)label(t,X,y0+line*14,10.5,g||free?mint:'#ff9a88');X+=ww}
-   btn('作る',x+w-(shelf?76:132),Y+34,62,34,()=>{sim.build(shelf?p:n);if(ok)open_('')},ok,14,!ok);if(!shelf)btn('消す',x+w-66,Y+34,44,34,()=>{sim.book.splice(n,1);save()},false,12)
+   let missing=Object.keys(p.need).filter(m=>(have[m]||0)<p.need[m]*.995)
+   ok=!missing.length
+   let right=x+w-(shelf?76:132)
+   let detail=()=>{selected=p;materialPage=0;open_('materials')}
+   btn('材料',x+20,Y+47,60,24,detail,false,11)
+   label(free?'材料不要':ok?'材料あり':'不足 '+missing.length+' 種',X,Y+(p.note?58:50),11,ok?mint:red,'left',right-X-6)
+   btn('作る',right,Y+34,62,34,()=>{
+    if(!ok)return detail()
+    if(sim.hand.b||sim.me.ride)return say('手を空にして乗り物から降りてください')
+    sim.build(shelf?p:n);open_('')
+   },ok,14,!ok)
+   if(!shelf)btn('消す',x+w-66,Y+34,44,34,()=>{selected=p;open_('removePlan')},false,12)
   })
   if(!list.length)label('まだ設計図がありません。「見本」も使えます',x+w/2,y+head+20,13,muted,'center')
   let by=y+h-48
-  if(compact()&&!shelf&&b)btn('手の物を登録',x+72,by,110,38,()=>{if(sim.register(b&&nameOf(b).slice(0,14)+' '+(sim.book.length+1)))leaf=99},false,12)
+  if(compact()&&!shelf&&b)btn(sim.hand.b?'手の物を登録':source,x+72,by,110,38,register,false,12)
   if(pages>1){btn('‹',x+14,by,50,38,()=>{leaf=(leaf+pages-1)%pages});btn('›',x+w-64,by,50,38,()=>{leaf=(leaf+1)%pages});let q=compact()&&!shelf&&b?190:72;btn('閉じる',x+q,by,w-72-q,38,()=>open_(''),true)}
   else{let q=compact()&&!shelf&&b?190:14;btn('閉じる',x+q,by,w-14-q,38,()=>open_(''),true)}
+ }
+ function removePlan(){
+  let [x,y,w,h]=card(390,200)
+  label('この設計図を消しますか？',x+w/2,y+38,17,paper,'center',w-28)
+  label(selected.name,x+w/2,y+78,14,gold,'center',w-28)
+  label('組み立て済みの物は残ります',x+w/2,y+108,12,muted,'center')
+  btn('戻る',x+14,y+h-60,w/2-18,44,()=>open_('book'),true)
+  btn('消す',x+w/2+4,y+h-60,w/2-18,44,()=>{
+   let i=sim.book.indexOf(selected)
+   if(i>=0)sim.book.splice(i,1)
+   open_('book')
+  })
+ }
+ function materials(){
+  let [x,y,w,h]=card(460,510),have=sim.stock(),keys=Object.keys(selected.need),per=max(1,floor((h-160)/37)),count=Math.ceil(keys.length/per)
+  materialPage=min(materialPage,count-1)
+  label(selected.name,x+16,y+27,17,paper,'left',w-90);label((materialPage+1)+' / '+count,x+w-16,y+27,12,muted,'right')
+  label(sim.rules.creative?'クリエイティブでは材料不要':'9 m以内に置いた単体の素材を使います',x+16,y+53,12,mint,'left',w-32)
+  label('素材',x+18,y+80,12,muted);label('必要',x+w*.62,y+80,12,muted,'right');label('不足',x+w-18,y+80,12,muted,'right')
+  keys.slice(materialPage*per,(materialPage+1)*per).forEach((key,i)=>{
+   let m=+key,t=y+94+i*37,n=selected.need[m],lack=max(0,n-(have[m]||0)),fmt=v=>isDev(m)?round(v/solid(devShape[m]()).V)+' 個':kg(v*matterList[m].rho)
+   rect(x+12,t,w-24,32,'#17344a',8);label(matterList[m].name,x+20,t+16,12,paper,'left',w*.32)
+   label(fmt(n),x+w*.62,t+16,12,paper,'right',w*.24)
+   label(lack>n*.005?fmt(lack):'✓',x+w-20,t+16,13,lack>n*.005?red:mint,'right',w*.27)
+  })
+  let by=y+h-50,margin=count>1?72:14
+  if(count>1){btn('‹',x+14,by,50,38,()=>{materialPage=(materialPage+count-1)%count});btn('›',x+w-64,by,50,38,()=>{materialPage=(materialPage+1)%count})}
+  btn('設計図に戻る',x+margin,by,w-2*margin,38,()=>open_('book'),true)
  }
  // ---- map: the land around, places seen from afar, home
  let chart=null,span=320
  function map(){
-  let wide=W>H,cw=min(560,right()-inL-20),[x,y,w,h]=card(560,wide?600:cw+104),me=sim.me,side=wide?h-24:min(w-28,h-128),X=wide?x+12:x+(w-side)/2,Y=wide?y+12:y+44,key=[span,round(me.p[0]/40),round(me.p[2]/40)].join()
+  let wide=W>H,cw=min(560,right()-inL-20),[x,y,w,h]=card(wide?780:560,wide?600:cw+132),me=sim.me,side=wide?min(w-198,h-24):min(w-28,h-156),X=wide?x+12:x+(w-side)/2,Y=wide?y+(h-side)/2:y+44,key=[sim.land.seed,span,round(me.p[0]/40),round(me.p[2]/40)].join()
   if(!wide)label('地図',x+18,y+24,18);else label('地図',X+side+18,y+26,18);label('一辺 '+(span*2<1000?span*2+' m':(span*2/1000).toFixed(1)+' km'),x+w-18,wide?y+52:y+25,11.5,muted,'right')
   if(host.canvas&&(!chart||chart.key!==key)){
    let n=72,cv=host.canvas(n,n),g=cv.getContext('2d'),d=g.createImageData(n,n),cx=round(me.p[0]/40)*40,cz=round(me.p[2]/40)*40,tones=[[134,186,84],[226,186,116],[232,240,246],[72,134,86],[122,88,82]]
    for(let j=0;j<n;j++)for(let i=0;i<n;i++){
-    let u=cx+(i/n-.5)*2*span,v=cz+(j/n-.5)*2*span,H_=sim.land.height(u,v),e=(sim.land.height(u-6,v-6)-H_)*.035,q=(j*n+i)*4,o=[0,0,0]
+    let u=cx+((i+.5)/n-.5)*2*span,v=cz+((j+.5)/n-.5)*2*span,H_=sim.land.height(u,v),e=(sim.land.height(u-6,v-6)-H_)*.035,q=(j*n+i)*4,o=[0,0,0]
     if(H_<0)o=[52,150,178].map(a=>a*clip(1+H_*.05,.6,1));else sim.land.climate(u,v).forEach((k,b)=>{for(let a=0;a<3;a++)o[a]+=tones[b][a]*k})
     for(let a=0;a<3;a++)d.data[q+a]=clip(o[a]*(H_<0?1:clip(1-e,.62,1.3)),0,255);d.data[q+3]=255
    }
@@ -10765,24 +10896,60 @@ function play(canvas,host,R){
   }
   c.save();c.beginPath();c.roundRect(X,Y,side,side,14);c.clip();c.imageSmoothingEnabled=true;if(chart)c.drawImage(chart.cv,X,Y,side,side);else rect(X,Y,side,side,'#3c6a4a',0)
   let ox=chart?.cx??me.p[0],oz=chart?.cz??me.p[2],at=(u,v)=>[X+side/2+(u-ox)/span*side/2,Y+side/2+(v-oz)/span*side/2]
-  let taken=[]
+  let taken=[],pins=[]
   for(let m of sim.land.landmarks(me.p[0],me.p[2]).slice().sort((a,b)=>hypot(a.x-me.p[0],a.z-me.p[2])-hypot(b.x-me.p[0],b.z-me.p[2]))){
    if(m.kind==='space')continue
    let [u,v]=at(m.x,m.z);if(u<X-6||u>X+side+6||v<Y-6||v>Y+side+6)continue
+   pins.push({u,v,m})
    let seen=(sim.done.seen||[]).includes(m.cx+','+m.cz),col={wreck:'#ffc56c',ruin:m.guard?'#ff8a72':'#e8dcc0',factory:'#ff5a4a',sky:'#9fe4ff'}[m.kind]
    disc(u,v,7,'#0d2436');disc(u,v,5,col);if(seen)ringAt(u,v,8.5,mint,2);let t=m.name+(seen?' ✓':''),ww=measureText(t,10.5)+10,lx=clip(u-ww/2,X+4,X+side-ww-4);if(v+26>Y+side||taken.some(q=>abs(q[0]+q[2]/2-lx-ww/2)<(q[2]+ww)/2+2&&abs(q[1]-v)<18))continue;taken.push([lx,v,ww]);rect(lx,v+9,ww,16,'#0d2436c8',8);label(t,lx+ww/2,v+17.5,10.5,paper,'center')
   }
   let hm=sim.home(),[u,v]=at(...hm);rect(u-6,v-3,12,9,paper,2);c.fillStyle=red;c.beginPath();c.moveTo(u-9,v-2);c.lineTo(u,v-11);c.lineTo(u+9,v-2);c.fill()
+  let target=sim.done.pin
+  if(target){
+   let [px,py]=at(target.x,target.z)
+   ringAt(px,py,12,navy,5);ringAt(px,py,12,gold,3)
+   disc(px,py,4,gold)
+  }
+  hit.push({t:'目的地を指定',x:X,y:Y,w:side,h:side,fn:(px,py)=>{
+   if(!Number.isFinite(px+py))return
+   let nearest=null,r=17
+   for(let {u,v,m} of pins){
+    let d=hypot(u-px,v-py)
+    if(d<r){nearest=m;r=d}
+   }
+   sim.done.pin=nearest?{x:nearest.x,z:nearest.z,h:nearest.h,name:nearest.name}:
+    {x:round(ox+((px-X)/side-.5)*2*span),z:round(oz+((py-Y)/side-.5)*2*span),name:'目的地'}
+   save()
+  }})
   let [a,b]=at(me.p[0],me.p[2]);c.translate(a,b);c.rotate(me.yaw);c.fillStyle='#fff';c.strokeStyle=navy;c.lineWidth=2.5;c.beginPath();c.moveTo(0,-11);c.lineTo(8,8);c.lineTo(0,4);c.lineTo(-8,8);c.closePath();c.stroke();c.fill();c.restore()
   let more=()=>{span=min(480,span*1.5)},less=()=>{span=max(95,span/1.5)},here=()=>{sim.settle();save()}
-  if(wide){let bx=X+side+16,bw=x+w-bx-14,by=y+h-4*42-6;btn('広く',bx,by,bw,36,more,false,13,span>=480);btn('近く',bx,by+42,bw,36,less,false,13,span<=100);btn('ここを復活地点に',bx,by+84,bw,36,here,false,12);btn('閉じる',bx,by+126,bw,36,()=>open_(''),true)}
-  else{let by=y+h-78,bw=(w-42)/3;btn('広く',x+14,by,bw,32,more,false,13,span>=480);btn('近く',x+21+bw,by,bw,32,less,false,13,span<=100);btn('ここを復活地点に',x+28+bw*2,by,bw,32,here,false,12);btn('閉じる',x+14,y+h-41,w-28,32,()=>open_(''),true)}
+  let bx=wide?X+side+16:x+14,bw=wide?x+w-bx-14:w-28
+  let distance=target&&round(hypot(target.x-me.p[0],target.z-me.p[2]))
+  let by=wide?y+h-4*42-6:y+h-78
+  label(target?target.name+'  '+distance+' m':'地図を押して目的地を指定',bx+bw/2,wide?y+78:by-18,12,target?gold:muted,'center',bw)
+  let clear=()=>{delete sim.done.pin;save()}
+  if(wide){
+   if(target)btn('目的地を解除',bx,by-42,bw,34,clear,false,12)
+   btn('広く',bx,by,bw,36,more,false,13,span>=480);btn('近く',bx,by+42,bw,36,less,false,13,span<=95)
+   btn('ここを復活地点に',bx,by+84,bw,36,here,false,12);btn('閉じる',bx,by+126,bw,36,()=>open_(''),true)
+  }else{
+   let q=(bw-14)/3
+   btn('広く',bx,by,q,32,more,false,13,span>=480);btn('近く',bx+7+q,by,q,32,less,false,13,span<=95)
+   btn('ここを復活地点に',bx+14+q*2,by,q,32,here,false,12)
+   if(target)btn('目的地を解除',bx,by+37,q,32,clear,false,12)
+   let offset=target?q+7:0
+   btn('閉じる',bx+offset,by+37,bw-offset,32,()=>open_(''),true)
+  }
  }
  let shape='block',sheet=0
  const swatches=new Map(),swatch=(m,k)=>{let key=isDev(m)?m+'':m+k;if(!swatches.has(key))swatches.set(key,packBody(makeBody([stockPiece(m,k)],[],[0,0,0],qId)));return swatches.get(key)}
  function stockPage(){
   let [x,y,w,h]=card(500,580),cols=w>400?4:3,known=matterList.map((_,i)=>i).filter(i=>i!==LEAF&&!isSlime(i)||sim.found.has(i)),small=h<360,rows=max(1,floor((h-(small?150:190))/44)),per=rows*cols,n=Math.ceil(known.length/per);sheet=min(sheet,n-1)
-  label('素材を出す',x+18,y+26,18);label('形',x+18,y+(small?50:56),12,muted)
+  label('素材を出す',x+18,y+26,18)
+  let dims=[X,Y,Z].map(a=>{let [lo,hi]=spanOf(stockPiece(4,shape).f,a);return round((hi-lo)*1000)})
+  label(dims.join(' × ')+' mm',x+w-15,y+26,11.5,mint,'right',w-160)
+  label('形　（機械部品は固定）',x+18,y+(small?50:56),12,muted);label((sheet+1)+' / '+n,x+w-16,y+(small?50:56),12,muted,'right')
   let kinds=[['角材','block'],['板','plate'],['柱','beam'],['車輪','wheel'],['翼','wing'],['塊','big'],['薄板','sheet']],bw=(w-28-5*6)/7
   kinds.forEach(([t,k],i)=>btn(t,x+14+i*(bw+5),y+(small?60:68),bw,34,()=>{shape=k},shape===k,12))
   let top=y+(small?102:114),cw=(w-28-(cols-1)*6)/cols
@@ -10794,7 +10961,7 @@ function play(canvas,host,R){
   let [x,y,w,h]=card(420,300)
   label('セーブの書き出し・読み込み',x+18,y+30,17,paper,'left',w-36)
   wrap('世界はこのブラウザの中だけに保存されます。ファイルに書き出しておくと、消えたときや別の端末で読み込めます。読み込むと、今の世界は置きかわります。',w-40,12.5).forEach((t,i)=>label(t,x+20,y+62+i*18,12.5,muted,'left',w-36))
-  btn('ファイルに書き出す',x+16,y+h-152,w-32,42,()=>{save();host.exportSave?.().then(()=>say('書き出しました'),()=>say('書き出せませんでした'))},true)
+  btn('ファイルに書き出す',x+16,y+h-152,w-32,42,()=>{host.exportSave?.(sim.pack(true)).then(()=>say('書き出しました'),()=>say('書き出せませんでした'))},true)
   btn('ファイルから読み込む',x+16,y+h-104,w-32,42,()=>host.importSave?.().catch(e=>say(e?.message||'読み込めませんでした')));btn('戻る',x+16,y+h-54,w-32,40,()=>open_('pause'))
  }
  function confirm_(){
@@ -10811,15 +10978,17 @@ function play(canvas,host,R){
   let w=min(290,W-60),y=base()-(compact()?112:182)
   btn(resumed?'つづきから':'はじめる',(W-w)/2,y,w,56,()=>open_(''),true,18);btn('設定',(W-w)/2,y+66,w/2-4,40,()=>{back='title';open_('settings')});btn('遊び方',W/2+4,y+66,w/2-4,40,()=>{back='title';open_('help')})
  }
- const pages={goals,map,backup,pause,settings,help,book,confirm:confirm_,stock:stockPage,title}
+ const pages={goals,map,materials,removePlan,backup,pause,settings,help,book,confirm:confirm_,stock:stockPage,title}
 
  function frame(dt){
   time+=dt;hit=[];shake*=exp(-dt*6)
   let m=sim.mode
   if(!page){
    back=''
-   sim.step(dt,{up:keys.w||keys.up,down:keys.s||keys.down,left:keys.a||keys.left,right:keys.d||keys.right,run:keys.shift||keys.run,jump:keys[' ']||keys.jump})
-   if(keys.swing&&!sim.me.ride)sim.strike()
+   let stick=held('joy')
+   sim.step(dt,{up:keys.w||keys.up||max(0,-(stick?.dy||0)),down:keys.s||keys.down||max(0,stick?.dy||0),left:keys.a||keys.left||max(0,-(stick?.dx||0)),right:keys.d||keys.right||max(0,stick?.dx||0),run:keys.shift||stick?.run,jump:keys[' ']||held('jump')||jumpBuffer>0})
+   jumpBuffer=max(0,jumpBuffer-dt)
+   if((keys.swing||held('swing'))&&!sim.me.ride)sim.strike()
    if(sim.me.ride&&sim.me.speed>2&&!looking&&time-lookAt>1.6){let r=sim.me.ride,l=r.b.rb?.linvel();if(l&&hypot(l.x,l.z)>2.5){let a=Math.atan2(l.x,-l.z)-sim.me.yaw;a=Math.atan2(sin(a),cos(a));if(abs(a)<2.2)sim.me.yaw+=a*min(1,dt*1.8)}}
    if(time>saveAt){save();saveAt=time+5}
    if(sim.me.ground&&sim.me.speed>1&&!sim.me.ride){bob+=dt*sim.me.speed*1.7;if(floor(bob/PI)!==stepAt){stepAt=floor(bob/PI);audio?.play('step');if(sim.me.speed>5.5)view.event('run',{p:sim.me.p})}}
@@ -10843,14 +11012,24 @@ function play(canvas,host,R){
  }
  // ---- input. down/move/up take visible pixels
  let chirp=2,wasWet=false,battleAt=-1,lookAt=-9,looking=false
- function look(dx,dy,k){lookAt=time;k*=set.speed||1;sim.me.yaw+=dx*k*(set.flipX?-1:1);sim.me.pitch=clip(sim.me.pitch+dy*k*(set.flipY?-1:1),-1.45,1.45)}
+ function held(type){for(let p of touches.values())if(p.type===type)return p}
+ function look(dx,dy,k){lookAt=time;k*=(set.speed||1)/magnification;sim.me.yaw+=dx*k*(set.flipX?-1:1);sim.me.pitch=clip(sim.me.pitch+dy*k*(set.flipY?-1:1),-1.45,1.45)}
  function down(id,x,y){
   audio?.unlock();x/=fitK;y/=fitK
   let b=hit.slice().reverse().find(q=>x>=q.x&&x<q.x+q.w&&y>=q.y&&y<q.y+q.h)
-  if(b&&typeof b.fn==='function'){if(page)messages=[];audio?.play('click');b.fn();return true}
+  if(b&&typeof b.fn==='function'){if(page)messages=[];audio?.play('click');b.fn(x,y);return true}
   if(page)return true
   let type=b?.fn||'look';touches.set(id,{type,x,y,x0:x,y0:y,t:time,dx:0,dy:0})
-  if(type==='swing'||type==='jump')keys[type]=1
+  if(type==='swing'&&!sim.me.ride)sim.strike()
+  if(type==='jump')jumpBuffer=.04
+  if(type==='look'){
+   looking=true;lookAt=time
+   let a=held('look'),b=touches.get(id)
+   if(a!==b){
+    a.moved=b.moved=true
+    if(!pinch)pinch={a,b,d:max(12,hypot(a.x-b.x,a.y-b.y)),start:magnification}
+   }
+  }
   if(type==='joy')move(id,x*fitK,y*fitK)
   return !!b
  }
@@ -10859,25 +11038,34 @@ function play(canvas,host,R){
   let p=touches.get(id);if(!p)return
   if(p.type==='joy'){
    let dx=(x-inL-82)/42,dy=(y-base()+86)/42,l=max(1,hypot(dx,dy));dx/=l;dy/=l
-   p.dx=dx;p.dy=dy;keys.left=max(0,-dx);keys.right=max(0,dx);keys.up=max(0,-dy);keys.down=max(0,dy);keys.run=l>1.35?1:0
+   let scale=clip((hypot(dx,dy)-.1)/.9,0,1)/max(.1,hypot(dx,dy))
+   p.dx=dx*scale;p.dy=dy*scale;p.run=l>1.35
   }else if(p.type==='look'){
+   if(pinch){
+    p.x=x;p.y=y
+    let {a,b,d,start}=pinch
+    magnification=clip(start*hypot(a.x-b.x,a.y-b.y)/d,1,3)
+    return
+   }
    // The picture follows the finger.
    if(hypot(x-p.x0,y-p.y0)>7)p.moved=true
    if(p.moved)look(-(x-p.x),y-p.y,.0052)
   }
   p.x=x;p.y=y
  }
- function up(id){
+ function up(id,cancel=false){
   let p=touches.get(id);if(!p)return
-  if(p.type==='joy')keys.left=keys.right=keys.up=keys.down=keys.run=0
-  if(p.type==='swing'||p.type==='jump')keys[p.type]=0
-  if(p.type==='look'&&!p.moved&&time-p.t<.35&&!page&&host.touch&&!sim.hand.b&&!sim.me.ride)sim.grab(ray(p.x0,p.y0))
   touches.delete(id)
+  if(p.type==='look'){
+   if(pinch&&(pinch.a===p||pinch.b===p))pinch=null
+   looking=!!held('look');lookAt=time
+   if(!cancel&&!p.moved&&time-p.t<.35&&!page&&host.touch&&!sim.hand.b&&!sim.me.ride)sim.grab(ray(p.x0,p.y0))
+  }
  }
  function click(button){
   if(page||sim.me.ride)return
   if(button===2){sim.mode.join?sim.mode.join=false:sim.put();return}
-  if(!sim.hand.b)sim.grab();else if(sim.mode.join)sim.join();else keys.swing=1
+  if(!sim.hand.b)sim.grab();else if(sim.mode.join)sim.join();else{keys.swing=1;sim.strike()}
  }
  function press(k,on){
   k=k.toLowerCase().replace('arrow','');keys[k]=on?1:0
@@ -10889,6 +11077,7 @@ function play(canvas,host,R){
   if(k==='m')return open_(page?'':'map')
   if(page)return
   let m=sim.mode
+  if(k==='0')magnification=1
   if(k==='f'){if(sim.me.ride)sim.leave();else if(!sim.sit())sim.setting()}
   if(sim.me.ride){if(k==='r')sim.upright();return}
   if(k==='e'){if(sim.hand.b){m.join=!m.join;m.turn=qId}else sim.grab()}
@@ -10901,10 +11090,39 @@ function play(canvas,host,R){
   if(m.join){if(k==='r')sim.turn('y');if(k==='t')sim.turn('x');if(k==='g')sim.turn('z');if(k==='v')m.snap=!m.snap}
  }
  resize(canvas.width,canvas.height)
- return {resize,frame,down,move,up,click,look,press,save,reset,sim:()=>sim,buttons:()=>hit,settings:()=>set,page:()=>page,open:open_,project,release:()=>{keys.swing=0}}
+ return {resize,frame,down,move,up,zoom,click,look,press,save,reset,sim:()=>sim,buttons:()=>hit,settings:()=>set,page:()=>page,open:open_,project,release:()=>{keys.swing=0}}
 }
 
 // ---- browser side
+function backupData({meta,chunks}){
+ let keys=Object.keys(chunks)
+ return {forge:1,k:['meta',...keys.map(k=>'c:'+k)],v:[meta,...keys.map(k=>chunks[k])]}
+}
+function readBackup(d){
+ const check=ok=>{if(!ok)throw Error('FORGE のセーブデータが不完全です')}
+ check(d?.forge===1&&Array.isArray(d.k)&&Array.isArray(d.v)&&d.k.length===d.v.length&&new Set(d.k).size===d.k.length)
+ let meta=d.v[d.k.indexOf('meta')],chunks={}
+ const vec=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite)
+ check(meta?.version===1&&Number.isInteger(meta.seed)&&vec(meta.p,3)&&Array.isArray(meta.book))
+ function body(o){
+  check(vec(o?.p,3)&&vec(o.q,4)&&Array.isArray(o.s)&&o.s.length&&Array.isArray(o.l))
+  for(let p of o.s){
+   check(Number.isInteger(p.m)&&matterList[p.m]&&Array.isArray(p.v)&&p.v.length%3===0&&p.v.every(Number.isFinite))
+   check(Array.isArray(p.c)&&p.c.length>=4&&p.c.every(f=>Array.isArray(f)&&f.length>=4&&f.slice(1).every(i=>Number.isInteger(i)&&i>=0&&i*3<p.v.length)))
+  }
+  for(let e of o.l)check(vec(e,5)&&o.s[e[0]]&&o.s[e[1]])
+ }
+ if(meta.hand)body(meta.hand.s)
+ for(let p of [...meta.book,...(meta.pouch||[])])if(p)body(p.s)
+ d.k.forEach((key,j)=>{
+  if(key==='meta')return
+  let c=d.v[j]
+  check(typeof key==='string'&&/^c:-?[0-9]+,-?[0-9]+$/.test(key)&&Array.isArray(c?.gone)&&Array.isArray(c.b))
+  for(let o of c.b)body(o)
+  chunks[key.slice(2)]=c
+ })
+ return structuredClone({meta,chunks})
+}
 function chestOpen(){
  // Everything is kept in IndexedDB: one record per changed chunk plus one for the player.
  return new Promise((yes,no)=>{let r=indexedDB.open('forge-sandbox',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>yes(r.result);r.onerror=()=>no(r.error)})
@@ -10932,7 +11150,7 @@ async function launchPlay(canvas){
   let [k,v]=await Promise.all([chestDo(db,'readonly',s=>s.getAllKeys()),chestDo(db,'readonly',s=>s.getAll())])
   saved={chunks:{}};k.forEach((x,i)=>{if(x==='meta')saved.meta=v[i];else saved.chunks[x.slice(2)]=v[i]})
   if(!saved.meta)saved=null
- }catch(e){console.log(e)}
+ }catch(e){db=null;console.log(e)}
  try{kept=JSON.parse(localStorage.getItem('forge-sandbox-settings')||'{}')}catch{}
  const audio=soundKit(),locked=()=>document.pointerLockElement===canvas
  const host={view,audio,title:true,canvas:make,dpr:devicePixelRatio,saved,settings:kept,seed:Math.floor(Math.random()*1e6)+1,locked,
@@ -10940,18 +11158,22 @@ async function launchPlay(canvas){
   picture:n=>pictures[n],unlock:()=>{if(locked())document.exitPointerLock()},
   keep:s=>{try{localStorage.setItem('forge-sandbox-settings',JSON.stringify(s))}catch{}},
   save:p=>db?chestDo(db,'readwrite',s=>{for(let k in p.chunks)s.put(p.chunks[k],'c:'+k);s.put(p.meta,'meta')}):Promise.reject(),
-  async exportSave(){
-   let [k,v]=await Promise.all([chestDo(db,'readonly',s=>s.getAllKeys()),chestDo(db,'readonly',s=>s.getAll())]),url=URL.createObjectURL(new Blob([JSON.stringify({forge:1,k,v})],{type:'application/json'})),a=document.createElement('a')
+  async exportSave(snapshot){
+   let url=URL.createObjectURL(new Blob([JSON.stringify(backupData(snapshot))],{type:'application/json'})),a=document.createElement('a')
    a.href=url;a.download='forge-save.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),20000)
   },
   importSave:()=>new Promise((yes,no)=>{
    let f=document.createElement('input');f.type='file';f.accept='.json,application/json'
    f.onchange=async()=>{try{
-    let d=JSON.parse(await f.files[0].text()),i=d.k?.indexOf('meta')
-    if(d.forge!==1||!Array.isArray(d.k)||!Array.isArray(d.v)||d.k.length!==d.v.length||i<0)throw Error('FORGE のセーブファイルではありません')
-    // Try it before touching what is there now.
-    let t={chunks:{}};d.k.forEach((x,j)=>{if(x==='meta')t.meta=d.v[j];else t.chunks[String(x).slice(2)]=d.v[j]});sandbox(RAPIER,{saved:structuredClone(t)})
-    host.save=()=>Promise.resolve();await chestDo(db,'readwrite',s=>{s.clear();d.k.forEach((x,j)=>s.put(d.v[j],String(x)))});location.reload();yes()
+    let d=JSON.parse(await f.files[0].text()),t=readBackup(d)
+    if(!db)throw Error('保存先を開けません')
+    let test=sandbox(RAPIER,{saved:t})
+    test.physics.free()
+    let prior=host.save
+    host.save=()=>Promise.resolve()
+    try{await chestDo(db,'readwrite',s=>{s.clear();d.k.forEach((x,j)=>s.put(d.v[j],x))})}
+    catch(e){host.save=prior;throw e}
+    location.reload();yes()
    }catch(e){no(Error(e.message.startsWith('FORGE')?e.message:'ファイルを読み込めませんでした'))}}
    f.click()
   }),
@@ -10972,7 +11194,11 @@ async function launchPlay(canvas){
   if(e.pointerType==='mouse'&&!host.touch&&!used&&!app.page())try{canvas.requestPointerLock()?.catch?.(()=>{})}catch{}
  }
  canvas.onpointermove=e=>{if(locked())app.look(e.movementX,-e.movementY,.0024);else app.move(e.pointerId,e.clientX,e.clientY)}
- canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{app.release();app.up(e.pointerId)}
+ canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+  if(e.pointerType==='mouse')app.release()
+  app.up(e.pointerId,e.type!=='pointerup')
+ }
+ canvas.onwheel=e=>{if(!app.page()&&!e.ctrlKey){e.preventDefault();app.zoom(exp(-clip(e.deltaY*(e.deltaMode?16:1),-200,200)*.002))}}
  // The browser itself takes Escape to free the mouse; show the menu then.
  document.addEventListener('pointerlockchange',()=>{if(!locked()&&!app.page()){app.reset();app.open('pause')}})
  canvas.oncontextmenu=e=>e.preventDefault()

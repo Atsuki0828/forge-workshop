@@ -13,6 +13,16 @@ const sampleList=[
  {name:'石斧',note:'木を切る基本の道具',make:()=>[[rawPart(0,prism(6,.026,.022,.9)),O],[stoneOf(.12,.085,.05),[.04,.4,0],qId,0,[0,.4,0]]]},
  {name:'石のハンマー',note:'石や鉱石を割る',make:()=>[[rawPart(0,prism(6,.028,.026,.85)),O],[rawPart(1,block(.2,.11,.11)),[0,.4,0],qId,0,[0,.37,0]]]},
  {name:'いかだ',note:'水に浮く。上に乗せて使う',make:()=>{let L=[[rawPart(0,block(1.5,.1,.16,1)),O]];for(let i=0;i<5;i++)L.push([rawPart(0,prism(8,.13,.13,2.2)),[-.6+i*.3,-.17,0],qAxis(X,PI/2),0,[-.6+i*.3,-.05,0]]);L.push([devPart(SEAT),[0,.26,0],qId,0,[0,.05,0]]);return L}},
+ {name:'鉄の小舟',note:'水辺で作って操縦席で漕ぐ',make:()=>{
+  // Five plates, a dry cockpit and a seat. No special flotation flags.
+  let w=2,d=3,h=.62,t=.012,L=[[rawPart(4,block(w,t,d)),O]]
+  for(let a of [-1,1]){
+   let x=a*(w-t)/2,z=a*(d-t)/2
+   L.push([rawPart(4,block(t,h,d)),[x,(t+h)/2,0],qId,0,[x,t/2,0]])
+   L.push([rawPart(4,block(w-2*t,h,t)),[0,(t+h)/2,z],qId,0,[0,t/2,z]])
+  }
+  L.push([devPart(SEAT),[0,t/2+.21,.12],qId,0,[0,t/2,.12]])
+  return L}},
  {name:'熱エンジン車',note:'エンジンを火で熱してから乗る',make:()=>{
   let L=[[rawPart(0,block(.9,.1,1.8,1)),O],[devPart(SEAT),[0,.26,.1],qId,0,[0,.05,.1]]]
   for(let sx of [-1,1])for(let sz of [-1,1]){let e=sz>0,k=L.length;L.push([devPart(e?ENGINE:BEARING),[sx*(e?.6:.49),-.1,sz*.7],sideways(sx),0,[sx*.45,-.03,sz*.7]]);L.push([wheelOf(.34),[sx*(e?.84:.61),-.1,sz*.7],qAxis(Z,PI/2),k,[sx*(e?.75:.525),-.1,sz*.7]])}

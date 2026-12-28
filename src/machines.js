@@ -107,6 +107,18 @@ function machines(S){
  function hullGrid(b,k){
   let parts=k.list.map(i=>b.pieces[i]).filter(p=>p.m!==LEAF)
   if(parts.length<4)return null
+  // The build order can leave the body axes unrelated to the deck.
+  // Align to the broadest face before making cuts.
+  let area=0,frame=qId
+  for(let part of parts)for(let {p} of part.f){
+   let a=polyArea(p)
+   if(a<=area)continue
+   let normal=faceOut(p),edge=unit(sub(p[1],p[0])),side=unit(cross(edge,normal))
+   if(norm(side)<.99)continue
+   area=a;frame=qBasis(cross(normal,side),normal,side)
+  }
+  let inv=qInv(frame)
+  parts=parts.map(p=>({f:moveFaces(p.f,v=>qRot(inv,v))}))
   let bounds=parts.map(p=>[X,Y,Z].map(a=>spanOf(p.f,a)))
   let axes=[0,1,2].map(a=>{
    let edges=bounds.flatMap(e=>e[a]).sort((x,y)=>x-y),lo=edges[0],hi=edges.at(-1)
@@ -121,13 +133,33 @@ function machines(S){
   })
   let [nx,ny,nz]=axes.map(v=>v.length),N=nx*ny*nz
   if(!N)return null
-  let solid=new Uint8Array(N),stride=[1,nx,nx*ny]
+  let solid=new Uint8Array(N),blocked=new Uint8Array(N),stride=[1,nx,nx*ny]
   parts.forEach((p,i)=>{
    let planes=p.f.map(({p})=>{let n=faceOut(p);return [n,dot(n,p[0])+.0006]})
-   let [xs,ys,zs]=axes.map((v,a)=>v.map(([x],j)=>j).filter(j=>v[j][0]>=bounds[i][a][0]-.0006&&v[j][0]<=bounds[i][a][1]+.0006))
-   for(let z of zs)for(let y of ys)for(let x of xs){
-    let c=[axes[0][x][0],axes[1][y][0],axes[2][z][0]]
-    if(planes.every(([n,d])=>dot(n,c)<=d))solid[x+nx*(y+ny*z)]=1
+   // Clip grid lines against each convex piece. An inclined sheet can
+   // separate two air cells without containing either of their centres.
+   let ids=axes.map((v,a)=>v.map((_,j)=>j).filter(j=>v[j][0]>=bounds[i][a][0]-.0006&&v[j][0]<=bounds[i][a][1]+.0006))
+   for(let a=0;a<3;a++){
+    let u=(a+1)%3,v=(a+2)%3,axis=axes[a],step=stride[a]
+    for(let j of ids[u])for(let l of ids[v]){
+     let lo=-Infinity,hi=Infinity
+     for(let [n,d] of planes){
+      let m=d-n[u]*axes[u][j][0]-n[v]*axes[v][l][0]
+      if(n[a]>1e-9)hi=min(hi,m/n[a])
+      else if(n[a]<-1e-9)lo=max(lo,m/n[a])
+      else if(m<0){hi=-Infinity;break}
+      if(lo>hi)break
+     }
+     if(lo>hi||!Number.isFinite(hi+lo))continue
+     let start=j*stride[u]+l*stride[v]
+     for(let t=0;t<axis.length;t++){
+      let x=axis[t][0],ix=start+t*step
+      if(x>=lo&&x<=hi)solid[ix]=1
+      let left=t?axis[t-1][0]:x-axis[t][1]/2,right=t+1<axis.length?axis[t+1][0]:x+axis[t][1]/2
+      if(x>=lo&&left<=hi)blocked[ix]|=1<<(2*a)
+      if(x<=hi&&right>=lo)blocked[ix]|=2<<(2*a)
+     }
+    }
    }
   })
   let cells=[],edge=[]
@@ -139,16 +171,17 @@ function machines(S){
    edge[i]=[]
    for(let a=0;a<3;a++)for(let sign of [-1,1]){
     let j=idx[a]+sign,to=j<0||j>=axes[a].length?-1:i+sign*stride[a]
-    if(to>=0&&solid[to])continue
+    if((to>=0&&solid[to])||(blocked[i]&((sign<0?1:2)<<(2*a))))continue
     let face=p.slice();face[a]+=sign*d[a]/2
     edge[i].push({to,face})
    }
   }
-  return {cells,edge,wet:new Uint8Array(N),queue:new Int32Array(N)}
+  return {cells,edge,frame,inv,wet:new Uint8Array(N),queue:new Int32Array(N)}
  }
  // Flood only through openings below the waterline, including the rim of an
  // open boat. The remaining submerged air displaces water at its own centroid.
  function trapped(grid,up,y){
+  up=qRot(grid.inv,up)
   let {cells,edge,wet,queue}=grid,end=0
   wet.fill(0)
   for(let {i} of cells)for(let e of edge[i])if(e.to<0&&dot(up,e.face)+y<0){
@@ -164,7 +197,7 @@ function machines(S){
    sum+=vol
    for(let j=0;j<3;j++)moment[j]+=p[j]*vol
   }
-  return sum?{V:sum,c:mul(moment,1/sum)}:null
+  return sum?{V:sum,c:qRot(grid.frame,mul(moment,1/sum))}:null
  }
  function fluids(b,k,dt){
   let t=k.rb.translation(),l=arr(k.rb.linvel()),w=arr(k.rb.angvel()),speed=norm(l),spin=norm(w)

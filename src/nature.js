@@ -26,6 +26,8 @@ function nature(S){
   on('spark',{p})
   for(let c of chunks.values())for(let b of [...c.wild])if(!b.fixed&&near(b.p,p)<1.5&&[HAY,8].includes(b.pieces[0].m))wake(b)
   for(let b of [...bodies.values()]){
+   // A previous effect may already have split and replaced this body.
+   if(!b.rb)continue
    let i=b.pieces.findIndex((q,i)=>(q.m===HAY||q.m===LEAF||q.m===8)&&!q.fu&&near(spotOf(b,i),p)<(q.m===LEAF?1.2:1.5))
    if(i>=0&&Math.random()<(b.pieces[i].m===LEAF?.2:.7))light(b,i)
   }

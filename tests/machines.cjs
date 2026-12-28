@@ -91,6 +91,36 @@ const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
   let empty=trial('empty');assert.ok(trial('cargo')>empty+.1)
   trial('breach');trial('swamped');trial('overload');trial('sealed');trial('roll')
  }
+ if(pick('plates')){
+  // The same light steel shell in several local frames, including a pair
+  // of flared sides. This exercises panel thickness below the cell spacing.
+  const count=Number(process.env.HULL_CASES||8)
+  let maxError=0
+  for(let n=0;n<count;n++){
+   let s=make({creative:true},true),x=-1600,z=-1420
+   s.warp([x,.2,z+8])
+   let t=n<8?.012:.008+(n%10)*.001,w=2+(n%9)*.07,d=3+(n%7)*.11,h=.65+(n%5)*.03,a=n%2?.22:0,R=qAxis(Y,n*.784),L=[]
+   function part(f,p,r=qId){
+    let c=qRot(R,p)
+    L.push([solid(4,f),c,A.qMul(R,r),L.length?0:undefined,c])
+   }
+   part(block(w,t,d),[0,t/2,0])
+   for(let side of [-1,1]){
+    part(block(t,h/Math.cos(a),d),[side*(w/2-t/2+(h/2)*Math.tan(a)),h/2,0],qAxis(Z,-side*a))
+    part(block(w+2*h*Math.tan(a),h,t),[0,h/2,side*(d/2-t/2)])
+   }
+   let b=kit(L,[x,-.18,z]),bottom=b.p[1]+.18
+   if(n%4>=2)b=A.unpackBody(A.packBody(b))
+   b=s.place(b)
+   let draft=b.mass/(1000*w*d)
+   s.run(5)
+   let measure=bottom-b.p[1],error=Math.abs(measure-draft)
+   maxError=Math.max(error,maxError)
+   assert.ok(error<.04&&qRot(b.q,Y)[1]>.98,'case '+n+' depth '+measure+' reference '+draft)
+   s.physics.free()
+  }
+  console.log('  rotated and flared shells',count,'largest deviation from rectangular draft',maxError.toFixed(4),'m')
+ }
  if(pick('boat')){
   let s=make();s.warp([26,.2,-30+9]);let b=s.place(kit([[solid(0,block(1.4,.3,2.4)),O],[dev(A.SEAT),[0,.36,.4],qId,0,[0,.15,.4]]],[26,.6,-30]));s.run(6);assert.ok(Math.abs(b.p[1])<.5&&qRot(b.q,Y)[1]>.9,'floats upright '+b.p[1]);let i=s.place(makeBody([solid(4,block(.3,.3,.3))],[],[25,.6,-30],qId));s.run(3);assert.ok(i.p[1]<-.2,'iron sinks '+i.p[1]+' '+s.land.height(i.p[0],i.p[2]));console.log('  boat floats at',b.p[1].toFixed(2))
  }
@@ -148,12 +178,35 @@ const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
   }
   assert.equal(strength(A.YELLOW),strength(1));assert.ok(strength(A.ACID)>strength(A.YELLOW))
  }
+ if(pick('largePlan')){
+  let s=make({creative:true},true)
+  s.warp([-1600,.15,-1420]);s.me.yaw=.38;s.build(A.sampleBook().find(p=>p.name==='鉄の小舟'));s.run(2)
+  let b=[...s.bodies.values()][0]
+  assert.ok(b.mass>100);board(s,b);s.run(.2)
+  let original=s.register('船体'),n=b.pieces.length
+  assert.equal(original.parts,n);assert.ok(s.me.ride.b===b&&b.rb,'register without lifting')
+  s.leave();s.warp([-1620,.15,-1420]);s.me.yaw=0;s.build(0);s.run(2)
+  let copy=[...s.bodies.values()].find(o=>o!==b&&o.pieces.length===n)
+  assert.ok(copy&&copy.p[1]>-.4&&qRot(copy.q,Y)[1]>.98)
+  let d=sub(copy.p,s.eye());s.me.pitch=Math.atan2(d[1],Math.hypot(d[0],d[2]));s.me.yaw=Math.atan2(d[0],-d[2]);s.run(.05)
+  assert.equal(s.blueprintSource()?.id,copy.id,'can register from crosshair')
+ }
  if(pick('samples')){
-  let go={熱エンジン車:12,電気自動車:20,プロペラ飛行機:60,ロケット台:0,いかだ:0}
+  let go={熱エンジン車:12,電気自動車:20,プロペラ飛行機:60,ロケット台:0,いかだ:0,鉄の小舟:0}
   for(let p of A.sampleBook()){
    let s=make({creative:true},true),[x,z]=plain(s);s.me.yaw=0;s.run(.3);s.build(p);
    if(s.hand.b){assert.ok(!(p.name in go),p.name+' is held');assert.ok(s.hand.stats.handle>=0&&s.hand.stats.power>30,p.name+' is a proper tool');continue}
    let b=[...s.bodies.values()].find(b=>b.pieces.length===p.parts);assert.ok(b,p.name+' stands in one piece');s.run(2);b=[...s.bodies.values()].find(q=>q.id===b.id);assert.ok(b&&b.pieces.length===p.parts,p.name+' does not fall apart');assert.ok(qRot(b.q,Y)[1]>.9,p.name+' stands upright')
+   if(p.name==='鉄の小舟'){
+    let r=make({creative:true},true)
+    r.warp([-1600,.15,-1420]);r.me.yaw=0;r.build(p);r.run(2)
+    let boat=[...r.bodies.values()].find(b=>b.pieces.length===p.parts)
+    assert.ok(boat&&boat.p[1]>-.4&&boat.p[1]<.2&&qRot(boat.q,Y)[1]>.98)
+    board(r,boat);r.run(.2)
+    let z=r.me.p[2];r.run(8,{up:1});assert.ok(r.me.ride&&r.me.p[1]>-.4)
+    console.log('  steel boat paddled',(z-r.me.p[2]).toFixed(2),'m')
+    assert.ok(z-r.me.p[2]>2);continue
+   }
    if(p.name==='いかだ'){let r=make({creative:true},true),b2=null;r.warp([26,.3,-22]);r.me.yaw=0;r.run(.2);r.build(p);b2=[...r.bodies.values()].find(b=>b.pieces.length===p.parts);r.run(2);board(r,b2);r.run(.1);let z0=r.me.p[2],x0=r.me.p[0];assert.equal(r.gear.trouble(r.me.ride.b),'','a raft can be paddled');r.run(4,{up:1});let d=Math.hypot(r.me.p[0]-x0,r.me.p[2]-z0);console.log('  raft paddled',d.toFixed(1)+' m');assert.ok(d>2);continue}
    if(p.name==='熱エンジン車'){board(s,b);assert.ok(/冷え/.test(s.gear.trouble(s.me.ride.b)),'says the engine is cold');for(let q of s.me.ride.b.pieces)if(q.m===A.ENGINE)q.T=600}else board(s,b)
    assert.equal(s.gear.trouble(s.me.ride.b),'',p.name+' reports no trouble');let a=s.me.p.slice(),top=0;s.run(9,{up:1,jump:p.name==='ロケット台'||p.name==='プロペラ飛行機'?1:0},()=>top=Math.max(top,s.me.p[1]-a[1]));let d=Math.hypot(s.me.p[0]-a[0],s.me.p[2]-a[2]);console.log('  sample',p.name,'moved',d.toFixed(0)+' m','rose',top.toFixed(0)+' m');assert.ok(d>=go[p.name],p.name+' goes');if(p.name==='ロケット台')assert.ok(top>100);if(p.name==='プロペラ飛行機')assert.ok(top>2,'takes off')
@@ -186,6 +239,16 @@ const want=new Set(process.argv.slice(2)),pick=n=>!want.size||want.has(n)
   s.warp([spot[0],s.land.height(...spot)+.2,spot[1]]);let seen=new Set();for(let i=0;i<240;i++){s.me.hp=1e9;s.run(1);s.life.mobs().forEach(b=>seen.add(b.mob))}
   assert.deepEqual([...seen],['slime'],'only slimes in the wild '+[...seen])
   let all=[];for(let x=-3000;x<3000;x+=1000)for(let z=-3000;z<3000;z+=1000)all.push(...s.land.landmarks(x,z).filter(m=>m.kind==='ruin'));let g=all.filter(m=>m.guard).length/all.length;assert.ok(g>.3&&g<.8,'some ruins are guarded '+g)
+ }
+ if(pick('chain')){
+  // An event can replace the other members of the same snapshot.
+  let s=make({},true),p=flat(s,0,-2)
+  for(let x of [-.2,0,.2])s.place(makeBody([solid(8,block(.1,.1,.1))],[],add(p,[x,0,0]),qId))
+  let random=Math.random
+  try{Math.random=()=>.1;s.life.sparks(p)}finally{Math.random=random}
+  assert.ok(s.saw('explode').length)
+  s.run(1)
+  for(let b of s.bodies.values())assert.ok(b.rb&&b.p.every(Number.isFinite))
  }
  if(pick('blast')){
   let s=make({},true),[x,z]=plain(s),w=s.place(kit([[solid(0,block(.2,1,.2)),O],[solid(0,block(.2,1,.2)),[0,1,0],qId,0,[0,.5,0]]],flat(s,x+.8,z,.6)));s.run(.5);let n=s.bodies.size;s.me.hp=100;s.explode(flat(s,x,z,.3),1.5);s.run(1);assert.ok(s.bodies.size>n,'blast breaks things');assert.ok(s.me.hp<100||true)
